@@ -7,7 +7,7 @@ export function remember(key, value) {
 }
 export const state = {
   courses: [], course: null, documents: [], document: null, reader: null,
-  uploadLimit: 20 * 1024 * 1024, uploadBusy: false, chatBusy: false,
+  uploadLimit: 20 * 1024 * 1024, uploadBusy: false,
   translation: preference('translation', false), menuOpen: preference('menu-open', true),
   swapped: preference('swapped', false), split: preference('split', 38),
   failedUploads: new Map(), agentMode: preference('agent-mode', null), agentStatus: null

@@ -41,7 +41,7 @@ def main():
     health = request('/api/health')
     data_dir = Path(health['data_dir']).resolve()
     assert data_dir.is_relative_to(ROOT / '.cache'), 'Run tests/offline_check.py to isolate test records from your library.'
-    assert health['mode'] == 'demo' and health['schema_version'] == 3
+    assert health['mode'] == 'demo' and health['schema_version'] == 5
     course = request('/api/courses', {'name': 'API 验证课程'}, 'POST', 201)
     cid = course['id']
     cp = '/api/courses/' + cid
@@ -61,13 +61,15 @@ def main():
     message_source = {k: v for k,v in source.items() if k != 'course_id'}
     ask = request(cp + '/messages', {**message_source, 'question': '术语是什么？'}, 'POST', 201)
     assert ask['citation']['page_start'] == 1 and '未生成解答' in ask['content']
-    note = request(cp + '/notes', {**message_source, 'body': '自己的理解'}, 'POST', 201)
-    assert len(request(cp + '/messages')) == 2 and len(request(cp + '/notes')) == 1
+    assert '暂时停用' in request(cp + '/notes', {**message_source, 'body': '自己的理解'}, 'POST', 503)['detail']
+    assert len(request(cp + '/messages')) == 2
+    request(cp + '/notes', expected=503)
+    request('/api/notes/old-record', method='DELETE', expected=503)
     database = data_dir / 'db/library.db'
     with closing(sqlite3.connect(database)) as db:
         assert db.execute('SELECT COUNT(*) FROM messages WHERE course_id=?', (cid,)).fetchone()[0] == 2
-        assert db.execute('SELECT COUNT(*) FROM notes WHERE id=?', (note['id'],)).fetchone()[0] == 1
-    check('known/unknown demo answers and course conversation/note persistence')
+        assert db.execute('SELECT COUNT(*) FROM notes WHERE course_id=?', (cid,)).fetchone()[0] == 0
+    check('known/unknown demo answers, conversation persistence and paused note routes')
     pdf = upload(cid, 'test.pdf', (ROOT / 'samples/optimization.pdf').read_bytes(), category='slides')
     assert pdf['pages'] == 2
     assert 'Overfitting' in request(f"/api/documents/{pdf['id']}/pages/2")['text']
@@ -91,8 +93,6 @@ def main():
     check('PDF/PPTX/text/code formats, cross-page sources and course-wide history')
     other = request('/api/courses', {'name': '另一门课程'}, 'POST', 201)
     request('/api/demo', {**source, 'course_id': other['id'], 'action': 'ask', 'question': 'wrong course'}, 'POST', 400)
-    request('/api/courses/' + other['id'] + '/notes', {**message_source, 'body': 'wrong course'}, 'POST', 400)
-    request(cp + '/notes?document_id=' + code['id'])
     request(cp + '/pending', method='DELETE', expected=409)
     request('/api/courses/' + other['id'] + '/pending', method='DELETE')
     request('/api/courses/' + other['id'], expected=404)
@@ -107,16 +107,12 @@ def main():
     assert '加密' in upload(cid, 'encrypted.pdf', buffer.getvalue(), 400)['detail']
     request(f"/api/documents/{pdf['id']}/pages/99", expected=400)
     request('/api/demo', {**source, 'action': 'ask'}, 'POST', 400)
-    request(cp + '/notes', message_source, 'POST', 400)
     request(cp + '/messages', {'document_id': pdf['id'], 'page_start': 2, 'page_end': 1, 'question': 'wrong range'}, 'POST', 400)
     check('course isolation, upload limits and readable validation errors')
     request('/api/documents/' + doc['id'], method='DELETE')
-    notes = request(cp + '/notes')
-    assert notes[0]['document_id'] is None and notes[0]['name'] == doc['name']
-    assert len(request(cp + '/messages')) == 4
+    history = request(cp + '/messages')
+    assert len(history) == 4 and history[1]['document_id'] is None and history[1]['name'] == doc['name']
     assert not path.exists()
-    request('/api/notes/' + note['id'], method='DELETE')
-    request('/api/notes/' + note['id'], method='DELETE', expected=404)
     request(f"/api/documents/{doc['id']}/pages/1", expected=404)
     with closing(sqlite3.connect(database)) as db:
         assert not db.execute('PRAGMA foreign_key_check').fetchall()

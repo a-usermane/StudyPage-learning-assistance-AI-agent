@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from types import SimpleNamespace
 from backend.config import ROOT
-from backend.domain.agent import AgentRequest
+from backend.domain.agent import AgentRequest, SessionState
 from backend.domain.models import Message, StudyError, new_id, now
 from backend.dp.database import initialize, connection, SQLiteLibraryRepository, create_schema
 from backend.dp.agent_storage import migrate_agent_schema
@@ -35,7 +35,7 @@ class TextSourceTests(unittest.TestCase):
         self.repo.add_messages([Message(self.message,self.course,None,'课程问答','assistant',self.text,1,1,'','ask',now())])
         self.start=self.text.index('PDF')
         self.source=dict(kind='message',id=self.message,start=self.start,end=self.start+3)
-        self.resolve=SourceResolver(self.lib).resolve
+        self.resolve=SourceResolver(self.repo).resolve
 
     def test_message_offsets_course_and_legacy_conflicts(self):
         row=self.resolve(self.course,'PDF',self.source)
@@ -81,19 +81,27 @@ class TextSourceTests(unittest.TestCase):
         registry=LocalProfileRegistry(ROOT)
         runtime=LearningRuntime(None,None,self.root/'checkpoints.db')
         retriever=SQLiteRetriever(self.repo)
-        learning=LearningService(self.lib,registry,runtime,retriever,SimpleNamespace(run=lambda *a:None),None,None)
-        learning.overview=SimpleNamespace(context=lambda cid:dict(course_name='概率论',fields=['数学'],main_content='连续随机变量',version='v1',stale=False))
-        request=AgentRequest(course_id=self.course,source=self.source,selected_text='PDF',action='translate',persist=False,session_id='fixed',mode='demo')
+        learning=LearningService(self.repo,registry,runtime,retriever,SimpleNamespace(run=lambda *a:None),self.lib.answers,
+            course_context=lambda cid:dict(course_name='概率论',fields=['数学'],main_content='连续随机变量',version='v1',stale=False))
+        import os
+        from unittest.mock import patch
+        from dataclasses import replace
+        with patch.dict(os.environ, {'STUDY_API_KEY': 'test-only'}):
+            registry.reload()
+        request=AgentRequest(course_id=self.course,source=self.source,selected_text='PDF',action='translate',persist=False,session_id='fixed',mode='live')
         context=learning.prepare(request)
         self.assertIsNone(context.request.document_id)
         self.assertEqual(context.tools.allowed,set())
         payload=runtime.input_message(context).content
-        self.assertEqual(payload.count('<course_context>'),1)
+        self.assertEqual(json.loads(payload)['reference_data']['course_context']['course_name'], '概率论')
         self.assertNotIn(self.text,payload)
         self.assertIn('概率论',payload)
-        context.history=[{'type':'human','data':{'content':payload}}]
+        context.request = replace(request, question='保留缩写')
+        old = '问题：译为中文\n选区：PDF\n当前来源：{}\n\n<operation_context>旧概况</operation_context>'
+        context.session=SessionState([{'type':'human','data':{'content':old}},
+                                      {'type':'ai','data':{'content':'旧译文'}}])
         history=runtime.history(context)
-        self.assertNotIn('<course_context>',history[0].content)
+        self.assertEqual(json.loads(history[0].content), {'previous_translation_preferences': {'question':'译为中文'}})
         explain=learning.prepare(AgentRequest(course_id=self.course,source=self.source,selected_text='PDF',action='explain',persist=False,mode='demo'))
         self.assertTrue(explain.tools.search_documents('PDF',self.doc))
         other_source={**self.source,'start':self.start+4,'end':self.start+14}
@@ -111,7 +119,7 @@ class TextSourceTests(unittest.TestCase):
         migrate_agent_schema(dbpath,folder)
         initialize(folder);initialize(folder)
         with connection(dbpath) as db:
-            self.assertEqual(db.execute('PRAGMA user_version').fetchone()[0],3)
+            self.assertEqual(db.execute('PRAGMA user_version').fetchone()[0],5)
             row=db.execute('SELECT * FROM messages').fetchone()
             self.assertEqual(row['id'],'m');self.assertEqual(json.loads(row['source_json'])['kind'],'document')
         self.assertTrue((folder/'backups/text-sources-v3/library.db').exists())

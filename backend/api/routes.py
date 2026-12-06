@@ -3,7 +3,8 @@ from fastapi import APIRouter, File, Form, Request, UploadFile
 from fastapi.responses import FileResponse
 from starlette.concurrency import run_in_threadpool
 from backend.config import ROOT
-from .schemas import AnswerRequest, CourseRequest, DemoRequest, NoteRequest
+from backend.domain.models import StudyError
+from .schemas import AnswerRequest, CourseRequest, DemoRequest
 
 router = APIRouter(prefix="/api")
 
@@ -13,8 +14,8 @@ def library(request):
 @router.get("/health")
 def health(request: Request):
     settings = request.app.state.settings
-    return {"app": "study-local", "mode": request.app.state.learning.registry.snapshot().mode, "data_dir": str(settings.data_dir),
-            "schema_version": 3, "upload_limit": settings.upload_limit}
+    return {"app": "study-local", "mode": request.app.state.agent_settings.mode(), "data_dir": str(settings.data_dir),
+            "schema_version": request.app.state.schema_version, "upload_limit": settings.upload_limit}
 
 @router.get("/courses")
 def courses(request: Request):
@@ -73,18 +74,19 @@ def messages(course_id: str, request: Request):
 def send_message(course_id: str, payload: AnswerRequest, request: Request):
     return library(request).answer(course_id=course_id, persist=True, **payload.model_dump())
 
-@router.get("/courses/{course_id}/notes")
-def notes(course_id: str, request: Request, document_id: str | None = None):
-    return library(request).notes(course_id, document_id)
+def _notes_paused():
+    raise StudyError("笔记功能暂时停用。", 503)
 
-@router.post("/courses/{course_id}/notes", status_code=201)
-def save_note(course_id: str, payload: NoteRequest, request: Request):
-    return library(request).save_note(course_id=course_id, **payload.model_dump())
 
-@router.delete("/notes/{note_id}")
-def delete_note(note_id: str, request: Request):
-    library(request).remove_note(note_id)
-    return {"ok": True}
+@router.api_route("/courses/{course_id}/notes", methods=["GET", "POST"], include_in_schema=False)
+def course_notes_paused(course_id: str):
+    _notes_paused()
+
+
+@router.delete("/notes/{note_id}", include_in_schema=False)
+def delete_note_paused(note_id: str):
+    _notes_paused()
+
 
 @router.get("/samples")
 def samples():

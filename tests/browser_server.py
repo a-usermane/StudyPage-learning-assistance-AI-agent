@@ -21,6 +21,14 @@ async def fixture(app):
                 progress('测试模型正在读取全部资料',1)
                 return dict(course_name=name,fields=['计算机科学'],main_content='学习梯度下降、递归与相关算法。')
         app.state.overview.generator = OverviewFixture()
+        class PlanFixture:
+            async def generate(self, snapshot, name, supplement, pages, progress):
+                progress('测试模型生成学习计划', 1)
+                return {'exam': [], 'topics': [{'title': '梯度下降', 'description': '沿负梯度更新参数。',
+                        'priority': 'high', 'reason': '课程资料包含该内容。', 'source_ids': [1]}],
+                        'tasks': [{'title': '学习梯度下降', 'goal': '能说明参数更新方向。', 'topic_ids': [1]},
+                                  {'title': '回顾梯度下降', 'goal': '能辨认目标函数。', 'topic_ids': [1]}]}
+        app.state.study_plan.generator = PlanFixture()
         registry = app.state.learning.registry
         snapshot = registry.snapshot()
         for model in snapshot.models.values(): model['api_key'] = 'test-only'

@@ -6,12 +6,12 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, SecretStr
 from backend.domain.agent import AgentRequest
 from .schemas import TextSourceRequest
-import asyncio
+from backend.domain.learning_actions import LearningAction
 
 router = APIRouter(prefix="/api")
 
 class RunRequest(BaseModel):
-    action: Literal["ask","translate","explain","explain_detail","summary"] = "ask"
+    action: LearningAction = LearningAction.ASK
     question: str = Field(default="",max_length=2000)
     source: TextSourceRequest | None = None
     document_id: str | None = None
@@ -19,17 +19,17 @@ class RunRequest(BaseModel):
     page_end: int | None = Field(default=None,ge=1)
     selected_text: str = Field(default="",max_length=5000)
     session_id: str | None = Field(default=None,max_length=64)
+    study_task_id: str | None = Field(default=None,min_length=1,max_length=64)
     persist: bool = True
     mode: Literal["demo","live"] | None = None
 
 @router.get("/agent/status")
 def status(request: Request):
-    return request.app.state.learning.status()
+    return request.app.state.agent_settings.status()
 
 @router.post("/agent/config/reload")
 def reload_config(request: Request):
-    request.app.state.learning.registry.reload()
-    return request.app.state.learning.status()
+    return request.app.state.agent_settings.reload()
 
 class CredentialRequest(BaseModel):
     model_id: str
@@ -37,53 +37,24 @@ class CredentialRequest(BaseModel):
 
 @router.post("/agent/credentials")
 def save_credentials(payload: CredentialRequest, request: Request):
-    return request.app.state.learning.save_api_key(payload.model_id, payload.api_key.get_secret_value())
+    return request.app.state.agent_settings.save_api_key(payload.model_id, payload.api_key.get_secret_value())
 
 class PromptRequest(BaseModel):
-    prompt_id: Literal["base", "ask", "translate", "explain", "explain_detail", "summary", "course_overview"]
+    prompt_id: LearningAction | Literal["base", "course_overview", "study_plan"]
     content: str = Field(max_length=20000)
     expected_version: str
 
 @router.get("/agent/prompts")
 def prompt_settings(request: Request):
-    return request.app.state.learning.prompt_settings()
+    return request.app.state.agent_settings.prompt_settings()
 
 @router.post("/agent/prompts")
 def save_prompt(payload: PromptRequest, request: Request):
-    return request.app.state.learning.save_prompt(**payload.model_dump())
+    return request.app.state.agent_settings.save_prompt(**payload.model_dump())
 
 @router.post("/agent/diagnose")
 async def diagnose(request: Request):
-    """Explicit user-triggered paid API diagnostic, never run during startup."""
-    from langchain_core.messages import HumanMessage
-    from langchain_core.tools import tool
-    from backend.dp.agent_runtime import text_of
-    learning = request.app.state.learning
-    snapshot = learning.registry.snapshot()
-    config = snapshot.models[snapshot.profiles["ask"]["model"]]
-    model = learning.runner.gateway.create(config)
-    @tool
-    def diagnostic_ping(value: str) -> str:
-        """Echo a test value. Call this tool once for connectivity testing."""
-        return value
-    result = {}
-    async with asyncio.timeout(90):
-        for name in ("reply","tools","stream"):
-            try:
-                if name == "reply":
-                    response = await model.ainvoke([HumanMessage(content="Reply with OK.")])
-                    result[name] = {"ok":bool(text_of(response))}
-                elif name == "tools":
-                    response = await model.bind_tools([diagnostic_ping],tool_choice="diagnostic_ping").ainvoke([HumanMessage(content="Call diagnostic_ping with value OK.")])
-                    result[name] = {"ok":bool(response.tool_calls)}
-                else:
-                    count = 0
-                    async for chunk in model.astream([HumanMessage(content="Reply with OK.")]):
-                        if text_of(chunk): count += 1
-                    result[name] = {"ok":count>0,"chunks":count}
-            except Exception:
-                result[name] = {"ok":False,"detail":"检查接口、模型能力、密钥和网络。"}
-    return result
+    return await request.app.state.agent_settings.diagnose()
 
 @router.post("/courses/{course_id}/agent/runs")
 async def run(course_id: str, payload: RunRequest, request: Request):

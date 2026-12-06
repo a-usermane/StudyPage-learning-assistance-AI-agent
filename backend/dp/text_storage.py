@@ -2,7 +2,7 @@
 import json
 import sqlite3
 from contextlib import closing
-from backend.dp.database import connection
+from backend.dp.sqlite_connection import connection
 
 def migrate_text_sources(path, data_dir):
     with connection(path) as db:

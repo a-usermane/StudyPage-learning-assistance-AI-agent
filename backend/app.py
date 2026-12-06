@@ -8,7 +8,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from backend.config import ROOT, Settings
 from backend.domain.models import StudyError
-from backend.dp.database import initialize, SQLiteLibraryRepository
+from backend.dp.database import SCHEMA_VERSION, initialize, SQLiteLibraryRepository
 from backend.dp.files import LocalFileStore
 from backend.dp.parsers import LocalDocumentParser
 from backend.dp.demo import DemoAnswerProvider
@@ -16,7 +16,8 @@ from backend.service.library import LibraryService
 from backend.api.routes import router
 from backend.api.middleware import UploadBodyLimit
 
-def create_app(data_dir=None, service=None, settings=None, learning=None, config_root=None, overview=None):
+def create_app(data_dir=None, service=None, settings=None, learning=None, config_root=None, overview=None,
+               profile_registry=None, model_gateway=None, study_plan=None):
     settings = settings or Settings.load(data_dir)
     temp = settings.cache_dir / "tmp"
     temp.mkdir(parents=True, exist_ok=True)
@@ -32,40 +33,71 @@ def create_app(data_dir=None, service=None, settings=None, learning=None, config
                 LocalDocumentParser(), DemoAnswerProvider(), settings.upload_limit)
         else:
             application.state.library = service
+        from backend.dp.agent_config import LocalProfileRegistry
+        from backend.dp.agent_runtime import LearningRuntime
+        from backend.dp.agent_storage import SQLiteAgentStore
+        from backend.dp.mcp_tools import MCPConnections
+        from backend.dp.model_diagnostics import LangChainDiagnostics
+        from backend.dp.model_gateway import RegisteredModelGateway
+        from backend.dp.overview_model import OverviewModelGenerator
+        from backend.dp.overview_store import LocalOverviewStore
+        from backend.dp.retrieval import SQLiteRetriever
+        from backend.dp.study_plan_model import StudyPlanModel
+        from backend.dp.study_plan_storage import SQLitePlanStore
+        from backend.service.agent_settings import AgentSettingsService
+        from backend.service.course_overview import CourseOverviewService
+        from backend.service.learning import LearningService
+        from backend.service.study_plan import StudyPlanService
+
+        gateway = model_gateway if model_gateway is not None else RegisteredModelGateway()
+        mcp = MCPConnections()
+        runtime = LearningRuntime(gateway, mcp, settings.data_dir / "db/checkpoints.db") if learning is None else None
+        registry = profile_registry if profile_registry is not None else LocalProfileRegistry(
+            config_root or ROOT, workflows=runtime.workflows if runtime else None,
+            tools=runtime.tools.factories if runtime else None, adapters=gateway.adapters,
+        )
+        library = application.state.library
+        if overview is None:
+            overview_store = LocalOverviewStore(settings.data_dir, settings.cache_dir)
+            overview_service = CourseOverviewService(library.repository, registry, overview_store,
+                                                     OverviewModelGenerator(gateway, overview_store))
+        else:
+            overview_service = overview
+        application.state.overview = overview_service
+        plan_service = study_plan
+        # A caller may supply isolated services for tests of other API surfaces.
+        repository = getattr(library, 'repository', None)
+        if plan_service is None and getattr(repository, 'path', None) is not None:
+            plan_store = SQLitePlanStore(repository.path)
+            plan_store.recover()
+            plan_service = StudyPlanService(repository, plan_store, registry, StudyPlanModel(gateway))
+        application.state.study_plan = plan_service
+
         if learning is None:
-            from backend.dp.agent_config import LocalProfileRegistry
-            from backend.dp.agent_storage import SQLiteSessionStore, AgentRecordStore
-            from backend.dp.retrieval import SQLiteRetriever
-            from backend.dp.model_gateway import RegisteredModelGateway
-            from backend.dp.mcp_tools import MCPConnections
-            from backend.dp.agent_runtime import LearningRuntime
-            from backend.service.learning import LearningService
-            repository = application.state.library.repository
+            repository = library.repository
             retriever = SQLiteRetriever(repository)
             retriever.rebuild()
-            mcp = MCPConnections()
-            runtime = LearningRuntime(RegisteredModelGateway(),mcp,settings.data_dir / "db/checkpoints.db")
-            registry = LocalProfileRegistry(config_root or ROOT,workflows=runtime.workflows,tools=runtime.tools.factories,adapters=runtime.gateway.adapters)
-            application.state.learning = LearningService(application.state.library,registry,runtime,retriever,
-                SQLiteSessionStore(settings.data_dir / "db/agent-sessions.db"),AgentRecordStore(repository),mcp)
+            store = SQLiteAgentStore(repository.path)
+            store.recover_interrupted()
+            learning_service = LearningService(repository, registry, runtime, retriever, store, library.answers,
+                                               overview_service.context, plan_service)
         else:
-            application.state.learning = learning
-        from backend.dp.overview_store import LocalOverviewStore
-        from backend.dp.overview_model import OverviewModelGenerator
-        from backend.service.course_overview import CourseOverviewService
-        learning_service = application.state.learning
-        overview_store = LocalOverviewStore(settings.data_dir,settings.cache_dir)
-        application.state.overview = overview if overview is not None else CourseOverviewService(application.state.library.repository,learning_service.registry,
-            overview_store,OverviewModelGenerator(learning_service.runner.gateway,overview_store))
-        learning_service.overview = application.state.overview
+            learning_service = learning
+        application.state.learning = learning_service
+        application.state.agent_settings = AgentSettingsService(
+            registry, LangChainDiagnostics(gateway), lambda: dict(mcp.states), lambda: learning_service.active_count,
+        )
         try:
             yield
         finally:
+            if plan_service is not None:
+                await plan_service.close()
             await application.state.overview.close()
             await application.state.learning.close()
 
     application = FastAPI(title="课程书桌 · 本地演示", lifespan=lifespan)
     application.state.settings = settings
+    application.state.schema_version = SCHEMA_VERSION
     application.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver"])
     application.add_middleware(UploadBodyLimit, limit=settings.upload_limit, temp_dir=temp)
 
@@ -94,6 +126,8 @@ def create_app(data_dir=None, service=None, settings=None, learning=None, config
     application.include_router(agent_router)
     from backend.api.overview_routes import router as overview_router
     application.include_router(overview_router)
+    from backend.api.study_plan_routes import router as study_plan_router
+    application.include_router(study_plan_router)
     application.mount("/static", StaticFiles(directory=ROOT / "frontend"), name="static")
     application.mount("/samples", StaticFiles(directory=ROOT / "samples", check_dir=False), name="samples")
 

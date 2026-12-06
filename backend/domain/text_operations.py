@@ -1,10 +1,42 @@
 """Framework-neutral text source contracts."""
 from dataclasses import dataclass
-from typing import Literal, Protocol
+from typing import Literal, NotRequired, Protocol, TypedDict
+
+SourceKind = Literal["document", "message", "note"]
+
+
+class SourceSnapshot(TypedDict):
+    kind: SourceKind
+    id: str
+    document_id: str | None
+    name: str
+    page_start: int
+    page_end: int
+    selected_text: str
+    local_context: str
+    start: NotRequired[int]
+    end: NotRequired[int]
+    text_field: NotRequired[str]
+    related_document_id: NotRequired[str | None]
+    citations: NotRequired[list[dict]]
+
+
+@dataclass(frozen=True)
+class SourceText:
+    course_id: str
+    text: str
+    document_id: str | None
+    citations: list[dict]
+
+
+class SourceQueries(Protocol):
+    def document(self, document_id: str) -> dict: ...
+    def page_text(self, document_id: str, start: int, end: int) -> str: ...
+    def source_text(self, kind: SourceKind, identity: str, field: str) -> SourceText: ...
 
 @dataclass(frozen=True)
 class TextOperationSource:
-    kind: Literal['document', 'message', 'note']
+    kind: SourceKind
     id: str
     page_start: int = 1
     page_end: int | None = None

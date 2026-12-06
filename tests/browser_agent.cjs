@@ -14,8 +14,16 @@ const path = require('node:path');
     await page.goto('http://127.0.0.1:8002/');
     await page.waitForSelector('#agent-mode-label');
     await page.waitForFunction(()=>document.querySelector('#agent-mode-label').textContent.includes('AI 模式'));
-    const courses = await (await page.request.get('http://127.0.0.1:8002/api/courses')).json();
-    await page.goto('http://127.0.0.1:8002/#/courses/'+courses[0].id);
+    const base = 'http://127.0.0.1:8002';
+    const created = await page.request.post(base+'/api/courses',{data:{name:'Agent 回归 '+Date.now()}});
+    assert.equal(created.status(),201);
+    const course = await created.json();
+    const uploaded = await page.request.post(base+'/api/courses/'+course.id+'/documents',{
+      multipart:{file:{name:'lesson.txt',mimeType:'text/plain',
+        buffer:Buffer.from('Gradient descent updates parameters. Recursion is a function calling itself.')}}});
+    assert.equal(uploaded.status(),201);
+    await page.goto(base+'/#/courses/'+course.id);
+    await page.waitForFunction(()=>document.querySelector('#viewer .plain-text')?.textContent.includes('Gradient descent'));
     await page.waitForSelector('#question:not([disabled])');
     await page.fill('#question','什么是 gradient descent？');
     await page.click('#send');
@@ -27,7 +35,7 @@ const path = require('node:path');
     await page.evaluate(()=>{
       const walker=document.createTreeWalker(document.querySelector('#viewer'),NodeFilter.SHOW_TEXT);
       let text; while(text=walker.nextNode()) if(text.textContent.includes('Gradient descent')) {
-        const range=document.createRange(); range.setStart(text,0);range.setEnd(text,Math.min(text.length,16));
+        const range=document.createRange(); const start=text.textContent.indexOf('Gradient descent');range.setStart(text,start);range.setEnd(text,start+'Gradient descent'.length);
         getSelection().removeAllRanges();getSelection().addRange(range);
         text.parentElement.dispatchEvent(new PointerEvent('pointerup',{bubbles:true})); break;
       }

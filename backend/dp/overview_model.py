@@ -3,7 +3,7 @@ import hashlib
 import json
 from langchain_core.messages import SystemMessage, HumanMessage
 from backend.domain.models import StudyError
-from backend.dp.agent_runtime import text_of, conservative_tokens
+from backend.dp.model_messages import text_of, conservative_tokens
 
 class OverviewModelGenerator:
     def __init__(self,gateway,store):

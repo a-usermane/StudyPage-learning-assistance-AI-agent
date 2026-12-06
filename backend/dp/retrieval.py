@@ -1,22 +1,8 @@
 """Local lexical retrieval with stable page/line provenance."""
-import hashlib
 import re
-from backend.dp.database import connection
-from backend.domain.models import CODE_EXTENSIONS, Source, StudyError
-
-def index_document(db, document_id):
-    doc = db.execute("SELECT * FROM documents WHERE id=?", (document_id,)).fetchone()
-    db.execute("DELETE FROM chunks WHERE document_id=?", (document_id,))
-    for page in db.execute("SELECT number,text FROM pages WHERE document_id=? ORDER BY number", (document_id,)).fetchall():
-        text = page["text"]
-        for start in range(0, len(text), 1800):
-            part = text[start:start+2000]
-            if not part.strip():
-                continue
-            key = hashlib.sha256(f"{document_id}:{page['number']}:{start}:{part}".encode()).hexdigest()[:24]
-            line_start = text[:start].count('\n') + 1 if doc["extension"] in CODE_EXTENSIONS else None
-            line_end = line_start + part.count('\n') if line_start else None
-            db.execute("INSERT INTO chunks VALUES (?,?,?,?,?,?,?,?)", (key,doc["course_id"],document_id,page["number"],page["number"],line_start,line_end,part))
+from backend.dp.sqlite_connection import connection
+from backend.dp.indexing import index_document
+from backend.domain.models import Source, StudyError
 
 class SQLiteRetriever:
     def __init__(self, repository):

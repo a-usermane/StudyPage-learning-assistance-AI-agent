@@ -17,6 +17,20 @@
 .course-menu {height: 100%; width: var(--course-width); border-right: 1px solid var(--line); background: #f7fafb;
   transition: opacity 150ms ease, transform var(--motion) var(--ease);}
 .content-frame.menu-collapsed .course-menu {opacity: 0; transform: translateX(-10px); pointer-events: none;}
+#course-overview-open {position: relative;}
+#course-overview-open.has-status::after {content: ""; position: absolute; top: 5px; right: 5px;
+  width: 6px; height: 6px; border-radius: 50%; background: #628778;}
+@media (min-width: 801px) {
+  .content-frame.menu-collapsed.menu-preview .course-menu-slot {position: absolute; top: 0; bottom: 0;
+    left: 0; z-index: 30; width: var(--course-width); border-radius: var(--radius-panel);
+    box-shadow: 8px 0 24px #253f3c28; transition: none;}
+  .content-frame.menu-collapsed.menu-preview .course-menu {opacity: 1; transform: none; pointer-events: auto;
+    animation: course-menu-preview var(--motion) var(--ease) both;}
+  @keyframes course-menu-preview {from {opacity: 0; transform: translateX(-8px);}}
+}
+@media (prefers-reduced-motion: reduce) {
+  .content-frame.menu-collapsed.menu-preview .course-menu {animation: none;}
+}
 .course-menu-header {font-size: 13px; padding: 18px 16px 10px; color: #758385;}
 .new-course {background: transparent; margin: 0 9px 12px; padding: 11px 12px; font-size: 14px;}
 .course-list {padding: 0 9px;}

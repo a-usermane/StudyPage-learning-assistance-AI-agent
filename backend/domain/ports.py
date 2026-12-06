@@ -1,9 +1,10 @@
 """Ports implemented by dp; service can use fakes without importing infrastructure."""
 from pathlib import Path
 from typing import BinaryIO, Protocol
+from .text_operations import SourceQueries
 from .models import Course, Document, Message, Note, ParsedDocument
 
-class LibraryRepository(Protocol):
+class LibraryRepository(SourceQueries, Protocol):
     def create_course(self, course: Course) -> dict: ...
     def courses(self) -> list[dict]: ...
     def course(self, course_id: str) -> dict: ...

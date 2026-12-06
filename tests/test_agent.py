@@ -12,14 +12,17 @@ from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, AIMessageChunk
 from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, ChatResult
 from backend.config import ROOT
-from backend.domain.agent import AgentRequest
+from backend.domain.agent import AgentRequest, RuntimeAnswer, SessionState, SessionUpdate
 from backend.domain.models import StudyError
 from backend.dp.database import initialize, SQLiteLibraryRepository, connection
 from backend.dp.files import LocalFileStore
 from backend.dp.parsers import LocalDocumentParser
 from backend.dp.demo import DemoAnswerProvider
 from backend.dp.agent_config import LocalProfileRegistry
-from backend.dp.agent_storage import SQLiteSessionStore, AgentRecordStore
+from backend.dp.agent_storage import SQLiteAgentStore
+from backend.dp.overview_model import OverviewModelGenerator
+from backend.dp.overview_store import LocalOverviewStore
+from backend.service.course_overview import CourseOverviewService
 from backend.dp.retrieval import SQLiteRetriever
 from backend.dp.agent_runtime import LearningRuntime
 from backend.dp.mcp_tools import MCPConnections
@@ -85,9 +88,17 @@ class AgentTests(unittest.IsolatedAsyncioTestCase):
         self.mcp = MCPConnections()
         self.gateway = TestGateway()
         self.runtime = LearningRuntime(self.gateway,self.mcp,self.root/'db/checkpoints.db')
-        self.sessions = SQLiteSessionStore(self.root/'db/agent-sessions.db')
-        self.learning = LearningService(self.library,self.registry,self.runtime,self.retriever,self.sessions,AgentRecordStore(repo),self.mcp)
+        self.sessions = SQLiteAgentStore(repo.path)
+        overview_store = LocalOverviewStore(self.root, self.root / "cache")
+        self.overview = CourseOverviewService(repo, self.registry, overview_store,
+                                              OverviewModelGenerator(self.gateway, overview_store))
+        self.learning = LearningService(repo, self.registry, self.runtime, self.retriever, self.sessions,
+                                        self.library.answers, self.overview.context)
         self.addAsyncCleanup(self.learning.close)
+
+    def seed_session(self, context, action, messages):
+        with connection(self.sessions.path) as db:
+            self.sessions._write_session(db, self.course, SessionUpdate(context.thread_id, action, SessionState(messages)))
 
     def request(self, **kwargs):
         return AgentRequest(course_id=self.course,document_id=self.doc,question="什么是梯度下降？",mode="live",**kwargs)
@@ -99,7 +110,17 @@ class AgentTests(unittest.IsolatedAsyncioTestCase):
         return context,events
 
     async def test_deep_agent_tool_search_citation_history(self):
-        context,events = await self.collect(self.request())
+        answers = []
+        runtime_stream = self.runtime.stream
+
+        async def observe(*args):
+            async for event in runtime_stream(*args):
+                if isinstance(event, RuntimeAnswer):
+                    answers.append(event)
+                yield event
+
+        with patch.object(self.runtime, "stream", observe):
+            context,events = await self.collect(self.request())
         errors = [e.data for e in events if e.type=='error']
         self.assertFalse(errors,errors)
         done = next(e.data for e in events if e.type=='done')
@@ -107,8 +128,8 @@ class AgentTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(done['citations'][0]['document_id'],self.doc)
         self.assertTrue(any(e.type=='tool' for e in events))
         self.assertEqual(len(self.library.history(self.course)),2)
-        self.assertTrue(self.sessions.load(context.thread_id)['messages'])
-        self.assertFalse(set(context.metadata['exposed_tools']) & {'execute','task','write_file','delete'})
+        self.assertTrue(self.sessions.load(context.thread_id).messages)
+        self.assertFalse(set(answers[0].exposed_tools) & {'execute','task','write_file','delete','search_notes'})
 
     async def test_translation_explanation_isolated_and_transfer_idempotent(self):
         translated,events = await self.collect(self.request(action='translate',selected_text='Gradient descent',session_id='selection',persist=False))
@@ -120,8 +141,8 @@ class AgentTests(unittest.IsolatedAsyncioTestCase):
         await self.learning.transfer(self.course,translated.run_id)
         await self.learning.transfer(self.course,translated.run_id)
         self.assertEqual(len(self.library.history(self.course)),2)
-        resumed = SQLiteSessionStore(self.sessions.path).load(translated.thread_id)
-        self.assertEqual(len(resumed['messages']),2)
+        resumed = SQLiteAgentStore(self.sessions.path).load(translated.thread_id)
+        self.assertEqual(len(resumed.messages),2)
 
     async def test_detailed_explanation_uses_own_prompt_thread_and_scope(self):
         args=dict(selected_text='Gradient descent',session_id='details',persist=False)
@@ -133,7 +154,7 @@ class AgentTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('详细解释',context.prompt)
         self.assertIn('小例子',context.prompt)
         self.assertNotEqual(context.prompt,brief.prompt)
-        self.assertTrue(self.sessions.load(context.thread_id)['messages'])
+        self.assertTrue(self.sessions.load(context.thread_id).messages)
         resumed=self.learning.prepare(request)
         self.assertEqual(resumed.thread_id,context.thread_id)
         with self.assertRaises(StudyError):context.tools.read_pages(self.otherdoc,1)
@@ -166,7 +187,7 @@ class AgentTests(unittest.IsolatedAsyncioTestCase):
         events = [e async for e in self.learning.events(context,queue,task)]
         self.assertTrue(any(e.type=='cancelled' for e in events))
         self.assertEqual(self.library.history(self.course),[])
-        self.assertEqual(self.sessions.load(context.thread_id)['messages'],[])
+        self.assertEqual(self.sessions.load(context.thread_id).messages,[])
 
     async def test_skill_loaded_and_mcp_is_real_offline_tool(self):
         context,events = await self.collect(AgentRequest(self.course,question='skill-test',document_id=self.doc,mode='live'))
@@ -210,23 +231,23 @@ class AgentTests(unittest.IsolatedAsyncioTestCase):
         _,events = await self.collect(AgentRequest(self.course,question='bad-tool',document_id=self.doc,mode='live'))
         self.assertTrue(any(e.type=='error' for e in events),events)
 
-    async def test_long_context_compression_and_serial_runs(self):
+    async def test_translation_retains_one_turn_and_serial_runs(self):
         from langchain_core.messages import HumanMessage, messages_to_dict
         context = self.learning.prepare(self.request(action='translate',selected_text='Gradient',session_id='long',persist=False))
         history = []
         for number in range(12):
             history.extend([HumanMessage(content='旧问题'+str(number)+'x'*1400),AIMessage(content='旧回答'+'y'*1400)])
-        self.sessions.save(context.thread_id,self.course,'translate',messages_to_dict(history),'')
+        self.seed_session(context, 'translate', messages_to_dict(history))
         queue,task = self.learning.start(context)
         events = [e async for e in self.learning.events(context,queue,task)]
         self.assertFalse([e.data for e in events if e.type=='error'],events)
         stored = self.sessions.load(context.thread_id)
-        self.assertTrue(stored['summary'])
-        self.assertLess(len(stored['messages']),len(history))
+        self.assertFalse(stored.summary)
+        self.assertEqual(len(stored.messages),2)
         requests = [self.request(action='translate',selected_text='Gradient',session_id='serial',persist=False) for _ in range(2)]
         await asyncio.gather(*(self.collect(r) for r in requests))
         serial = self.learning.prepare(requests[0])
-        self.assertEqual(len(self.sessions.load(serial.thread_id)['messages']),4)
+        self.assertEqual(len(self.sessions.load(serial.thread_id).messages),2)
 
     async def test_no_file_chat_and_deleted_history_sources(self):
         _,events = await self.collect(AgentRequest(self.course,question='gradient',mode='live'))
@@ -238,12 +259,17 @@ class AgentTests(unittest.IsolatedAsyncioTestCase):
     async def test_http_sse_routes_and_missing_key(self):
         import httpx
         from backend.app import create_app
-        application = create_app(self.root,service=self.library,learning=self.learning)
+        application = create_app(self.root, service=self.library, learning=self.learning, overview=self.overview,
+                         profile_registry=self.registry, model_gateway=self.gateway)
         async with application.router.lifespan_context(application):
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=application),base_url='http://testserver') as client:
                 status = await client.get('/api/agent/status')
                 self.assertEqual(status.status_code,200)
                 self.assertNotIn('fake-not-a-real-key',status.text)
+                diagnostic = (await client.post('/api/agent/diagnose')).json()
+                self.assertTrue(diagnostic['reply']['ok'])
+                self.assertFalse(diagnostic['tools']['ok'])  # Test model calls a different tool.
+                self.assertTrue(diagnostic['stream']['ok'])
                 response = await client.post('/api/courses/'+self.course+'/agent/runs',json={'question':'gradient','document_id':self.doc,'mode':'live'})
                 self.assertEqual(response.status_code,200)
                 self.assertIn('text/event-stream',response.headers['content-type'])
@@ -254,7 +280,7 @@ class AgentTests(unittest.IsolatedAsyncioTestCase):
                 unknown = await client.post('/api/courses/'+self.other+'/agent/runs/unknown/transfer',json={})
                 self.assertEqual(unknown.status_code,404)
 
-    async def test_generic_sources_http_context_notes_and_transfer(self):
+    async def test_message_source_context_and_transfer_with_notes_paused(self):
         import httpx
         from backend.app import create_app
         from backend.domain.models import Message,new_id,now
@@ -268,7 +294,8 @@ class AgentTests(unittest.IsolatedAsyncioTestCase):
                 seen.append(messages)
                 yield AIMessageChunk(content='概率密度函数')
         self.runtime.gateway=SimpleNamespace(create=lambda cfg:CapturingModel())
-        app=create_app(self.root,service=self.library,learning=self.learning)
+        app=create_app(self.root, service=self.library, learning=self.learning, overview=self.overview,
+                         profile_registry=self.registry, model_gateway=self.gateway)
         async with app.router.lifespan_context(app):
             overview=app.state.overview
             overview.save(self.course,'学习',['概率论'],'连续随机变量与密度','不要发送此补充说明','0')
@@ -279,23 +306,47 @@ class AgentTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(response.status_code,200,response.text);self.assertIn('event: done',response.text)
                 final=json.loads(next(block.split('data: ')[1] for block in response.text.split('\n\n') if block.startswith('event: done')))
                 self.assertEqual(final['citation']['kind'],'message');self.assertIsNone(final['citation']['document_id'])
-                self.assertEqual(seen[-1][-1].content.count('<course_context>'),1)
+                first = json.loads(seen[-1][-1].content)
+                self.assertEqual(first['task'], {'action': 'translate', 'selected_text': 'PDF'})
+                self.assertEqual(set(first['reference_data']), {'course_context','local_context'})
+                self.assertEqual(set(first['reference_data']['course_context']), {'course_name','fields','main_content','stale'})
+                self.assertLessEqual(len(first['reference_data']['local_context']), 800)
+                self.assertEqual([m.type for m in seen[-1]], ['system', 'human'])
                 self.assertNotIn('不要发送此补充说明',seen[-1][-1].content)
                 self.assertNotIn(text,seen[-1][-1].content)
                 overview.save(self.course,'学习',['概率论'],'更新后的概况','',overview.get(self.course)['version'])
-                await client.post(cp+'/agent/runs',json=payload)
-                human=[m.content for m in seen[-1] if m.type=='human']
-                self.assertEqual(sum(h.count('<course_context>') for h in human),1)
-                self.assertIn('更新后的概况',human[-1])
+                for preference in ('保留英文缩写', '改为英文'):
+                    reply = await client.post(cp+'/agent/runs',json={**payload, 'question':preference})
+                    self.assertIn('event: done',reply.text)
+                human=[json.loads(m.content) for m in seen[-1] if m.type=='human']
+                self.assertEqual(len(human),2)
+                self.assertEqual(human[0], {'previous_translation_preferences': {'question': '保留英文缩写'}})
+                self.assertEqual(human[-1]['reference_data']['course_context']['main_content'],'更新后的概况')
+                self.assertEqual([m.type for m in seen[-1]], ['system','human','ai','human'])
+                again = await client.post(cp+'/agent/runs',json=payload)
+                self.assertIn('event: done',again.text)
+                self.assertEqual([m.type for m in seen[-1]], ['system','human'])
                 wrong=await client.post('/api/courses/'+self.other+'/agent/runs',json=payload)
                 self.assertEqual(wrong.status_code,404)
                 bad=await client.post(cp+'/agent/runs',json={**payload,'document_id':self.doc})
                 self.assertEqual(bad.status_code,400)
-                note=await client.post(cp+'/notes',json={'source':source,'selected_text':'PDF','body':'自己的理解','demo':False,'run_id':final['run_id']})
-                self.assertEqual(note.status_code,201,note.text)
-                notes=(await client.get(cp+'/notes')).json();self.assertEqual(notes[0]['source']['id'],message_id)
-                mismatch=await client.post(cp+'/notes',json={'document_id':self.doc,'selected_text':'PDF','body':'note','run_id':final['run_id']})
-                self.assertEqual(mismatch.status_code,400)
+                note = self.library.save_note(self.course, source=source, selected_text='PDF', body='以前的笔记',
+                                              demo=False, run_id=final['run_id'])
+                for method, endpoint, body in (
+                    ('GET', cp+'/notes', {}),
+                    ('POST', cp+'/notes', {'source':source, 'selected_text':'PDF', 'body':'不应写入'}),
+                    ('DELETE', '/api/notes/'+note['id'], {}),
+                ):
+                    paused = await client.request(method, endpoint, json=body)
+                    self.assertEqual(paused.status_code,503,paused.text)
+                    self.assertIn('暂时停用',paused.json()['detail'])
+                note_source = {'kind':'note','id':note['id'],'start':0,'end':2,'text_field':'body'}
+                paused = await client.post(cp+'/agent/runs',json={**payload,'source':note_source,'selected_text':'以前'})
+                self.assertEqual(paused.status_code,503,paused.text)
+                self.assertEqual(self.library.notes(self.course)[0]['body'],'以前的笔记')
+                self.assertEqual(len(self.library.notes(self.course)),1)
+                status = (await client.get('/api/agent/status')).json()
+                self.assertNotIn('search_notes',status['profiles']['ask']['tools'])
                 transfer=await client.post(cp+'/agent/runs/'+final['run_id']+'/transfer')
                 self.assertEqual(transfer.status_code,200,transfer.text)
                 history=(await client.get(cp+'/messages')).json()
@@ -305,7 +356,8 @@ class AgentTests(unittest.IsolatedAsyncioTestCase):
     async def test_overview_http_generation_status_conflict_and_pending(self):
         import httpx
         from backend.app import create_app
-        app=create_app(self.root,service=self.library,learning=self.learning)
+        app=create_app(self.root, service=self.library, learning=self.learning, overview=self.overview,
+                         profile_registry=self.registry, model_gateway=self.gateway)
         class Generator:
             async def generate(self,snapshot,cid,name,supplement,pages,manifest,progress):
                 progress('读取全部资料',1)
@@ -335,15 +387,85 @@ class AgentTests(unittest.IsolatedAsyncioTestCase):
         history = []
         for number in range(12):
             history.extend([HumanMessage(content='prior question '+str(number)+'x'*600),AIMessage(content='prior answer '+'y'*600)])
-        self.sessions.save(context.thread_id,self.course,'ask',messages_to_dict(history),'')
+        self.seed_session(context, 'ask', messages_to_dict(history))
         queue,task = self.learning.start(context)
         events = [e async for e in self.learning.events(context,queue,task)]
         self.assertFalse([e.data for e in events if e.type=='error'],events)
         stored = self.sessions.load(context.thread_id)
-        self.assertLess(len(stored['messages']),len(history))
-        self.assertTrue(any(p.startswith('/conversation_history/') for p in stored['artifacts']))
+        self.assertLess(len(stored.messages),len(history))
+        self.assertTrue(any(p.startswith('/conversation_history/') for p in stored.artifacts))
+        streamed = ''.join(e.data['text'] for e in events if e.type == 'delta')
+        self.assertNotIn('用户正在学习梯度下降，偏好中文解释。', streamed)
         _,resumed = await self.collect(self.request())
         self.assertFalse([e.data for e in resumed if e.type=='error'],resumed)
+
+    async def test_current_page_summary_is_stateless_and_reports_actual_coverage(self):
+        from dataclasses import replace
+        from langchain_core.messages import HumanMessage, messages_to_dict
+        page = "The PDF integrates to one. " + "x" * 3900 + " OUTSIDE_PAGE_LIMIT"
+        with connection(self.library.repository.path) as db:
+            db.execute('UPDATE pages SET text=? WHERE document_id=?', (page, self.doc))
+        main = self.learning.prepare(self.request())
+        self.seed_session(main, 'ask', messages_to_dict([HumanMessage(content='private course history'),
+                                                         AIMessage(content='private earlier answer')]))
+        saved = self.sessions.load(main.thread_id)
+        self.learning.course_context = lambda cid: self.fail('summary must not read course overview')
+        payloads = []
+        class Capture:
+            async def astream(self, messages):
+                payloads.append(messages)
+                yield AIMessageChunk(content='概率密度函数的积分为一。')
+        with patch.object(self.gateway, 'create', return_value=Capture()):
+            with patch.object(self.sessions, 'load', side_effect=AssertionError('summary must not read any session')):
+                context, events = await self.collect(replace(self.request(action='summary'), selected_text='not a task'))
+        final = next(e.data for e in events if e.type == 'done')
+        self.assertEqual(final['content'], '根据本页已读取片段总结：\n\n概率密度函数的积分为一。')
+        self.assertEqual(''.join(e.data['text'] for e in events if e.type == 'delta'), final['content'])
+        self.assertEqual([m.type for m in payloads[0]], ['system', 'human'])
+        self.assertEqual(json.loads(payloads[0][-1].content), {
+            'task': {'action': 'summary'}, 'reference_data': {'page': {
+                'number': 1, 'text': page[:3000], 'coverage': 'partial',
+                'included_chars': 3000, 'total_chars': len(page)}}})
+        self.assertEqual(self.sessions.load(main.thread_id), saved)
+        self.assertEqual(self.sessions.load(context.thread_id), SessionState())
+        self.assertEqual(self.library.history(self.course)[-1]['content'], final['content'])
+
+    async def test_explanation_payloads_use_separate_bounded_history_and_tools(self):
+        from langchain_core.messages import HumanMessage, messages_to_dict
+        body = "a" * 2100 + " a = b + c " + "z" * 2300
+        with connection(self.library.repository.path) as db:
+            db.execute('UPDATE pages SET text=? WHERE document_id=?', (body, self.doc))
+        observed = []
+        original_answer = TestModel.answer
+        def capture(model, messages):
+            observed.append((list(model.bound), messages))
+            return original_answer(model, messages)
+
+        for action, local_chars, turns in [('explain', 1200, 1), ('explain_detail', 2000, 2)]:
+            request = self.request(action=action, selected_text='a = b + c', session_id='explain-policy', persist=False)
+            context = self.learning.prepare(request)
+            history = [message for i in range(4) for message in
+                       (HumanMessage(content=f'OLD_QUERY_{i}'), AIMessage(content=f'OLD_REPLY_{i}'))]
+            self.seed_session(context, action, messages_to_dict(history))
+            observed.clear()
+            with patch.object(TestModel, 'answer', capture):
+                _, events = await self.collect(request)
+            self.assertTrue(any(e.type == 'done' for e in events), events)
+            actual_tools, messages = observed[0]
+            self.assertEqual(set(actual_tools) - {'read_file', 'ls', 'glob', 'grep'}, {'search_documents', 'read_pages'})
+            system = str(messages[0].content)
+            if action == 'explain':
+                self.assertEqual(set(actual_tools), {'search_documents', 'read_pages'})
+                self.assertNotIn('/skills/course-concepts/', system)
+            else:
+                self.assertIn('read_file', actual_tools)
+                self.assertIn('course-concepts', system)
+            first_humans = [m.content for m in messages if m.type == 'human']
+            self.assertEqual(first_humans[:-1], [f'OLD_QUERY_{i}' for i in range(4-turns, 4)])
+            data = json.loads(first_humans[-1])['reference_data']
+            self.assertEqual(len(data['local_context']), local_chars)
+            self.assertNotIn('materials', data)
+            self.assertEqual(len(self.sessions.load(context.thread_id).messages), 2 * turns)
 
     async def test_blank_summary_and_timeout(self):
         with connection(self.library.repository.path) as db:

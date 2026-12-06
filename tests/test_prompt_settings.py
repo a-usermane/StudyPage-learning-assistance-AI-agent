@@ -26,7 +26,7 @@ class PromptSettingsTests(unittest.IsolatedAsyncioTestCase):
     def test_all_prompts_roundtrip_version_and_inflight_snapshot(self):
         old=self.registry.snapshot()
         view=self.registry.prompt_settings()
-        self.assertEqual(set(view['prompts']),{'base','ask','translate','explain','explain_detail','summary','course_overview'})
+        self.assertEqual(set(view['prompts']),{'base','ask','translate','explain','explain_detail','summary','course_overview','study_plan'})
         original={p.name:p.read_bytes() for p in (self.root/'prompts').glob('*.md')}
         body='翻译为中文，保留术语。\n<script>alert("test")</script>\n'
         result=self.registry.save_prompt('translate',body,view['version'])
@@ -38,7 +38,7 @@ class PromptSettingsTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(restarted.prompt_settings(),result)
         for name, contents in original.items():
             if name!='translate.md':self.assertEqual((self.root/'prompts'/name).read_bytes(),contents)
-        for prompt_id in ('base','ask','explain','explain_detail','summary','course_overview'):
+        for prompt_id in ('base','ask','explain','explain_detail','summary','course_overview','study_plan'):
             result=self.registry.save_prompt(prompt_id,'测试规则：'+prompt_id,result['version'])
         self.assertEqual(LocalProfileRegistry(self.root).prompt_settings(),result)
         import yaml
@@ -85,8 +85,8 @@ class PromptSettingsTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_api_fetch_save_no_secrets_and_origin_guard(self):
         self.registry.current.models['study_model']['api_key']='test-private-key'
-        learning=LearningService(None,self.registry,None,None,None,None,SimpleNamespace(states={}))
-        app=create_app(data_dir=self.root/'data',service=object(),learning=learning,overview=SimpleNamespace(close=learning.close))
+        learning=LearningService(None,self.registry,None,None,None,None)
+        app=create_app(data_dir=self.root/'data',service=object(),learning=learning,overview=SimpleNamespace(close=learning.close),profile_registry=self.registry)
         async with app.router.lifespan_context(app):
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),base_url='http://testserver') as client:
                 response=await client.get('/api/agent/prompts'); self.assertEqual(response.status_code,200)

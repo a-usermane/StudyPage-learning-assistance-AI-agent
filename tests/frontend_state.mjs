@@ -4,35 +4,26 @@ import {SelectionSession} from '../frontend/components/selection-state.js';
 import {Shell} from '../frontend/components/shell.js';
 import {AutoGrowInput} from '../frontend/components/input.js';
 import {SelectionTools} from '../frontend/components/selection.js';
+import {AgentRunController} from '../frontend/services/agent-run.js';
 
 const source = {document_id: 'doc', page_start: 1, page_end: 2, selected_text: 'Gradient descent', rect: {left: 10}};
-test('four tabs retain separate drafts, expansion and cached replies', () => {
+test('three tabs retain separate drafts, expansion and cached replies', () => {
   const session = new SelectionSession(source, 'course');
   const reply = {content: '演示翻译', citation: source};
   session.complete('translate', reply);
   session.current.draft = '翻译问题'; session.current.expanded = true;
   session.switch('ask'); session.current.draft = '尚未提交的问题';
-  session.switch('note'); session.current.draft = '自己的理解';
+  session.switch('explain'); session.current.draft = '解释草稿';
   session.switch('translate');
   assert.equal(session.current.result, reply);
   assert.equal(session.current.draft, '翻译问题'); assert.equal(session.current.expanded, true);
   session.switch('ask'); assert.equal(session.current.draft, '尚未提交的问题');
-  session.switch('note'); assert.equal(session.current.draft, '自己的理解');
-});
-test('note attachment and demo flag reflect the actual saved content', () => {
-  const session = new SelectionSession(source, 'course');
-  session.complete('translate', {content: '演示翻译'}); session.switch('note');
-  session.current.draft = '自己的理解';
-  assert.equal(session.notePayload().body, '演示翻译\n\n我的笔记：\n自己的理解');
-  assert.equal(session.notePayload().demo, true);
-  session.includeReply = false;
-  assert.equal(session.notePayload().body, '自己的理解'); assert.equal(session.notePayload().demo, false);
-  assert.equal(session.notePayload().page_end, 2); assert.equal('rect' in session.notePayload(), false);
+  session.switch('explain'); assert.equal(session.current.draft, '解释草稿');
 });
 test('new selection starts fresh and invalid states cannot be selected', () => {
-  const first = new SelectionSession(source, 'course'); first.tabs.note.draft = 'old';
   const second = new SelectionSession({...source, selected_text: 'new'}, 'course');
-  assert.equal(second.tabs.note.draft, ''); assert.equal(second.noteReplyAction, null);
+  assert.equal(second.tabs.ask.draft, '');
+  assert.throws(() => second.switch('note'));
   assert.throws(() => second.switch('invalid'));
 });
 test('autosize caps long text and resets after clearing', () => {
@@ -62,8 +53,7 @@ test('detailed explanation preserves drafts, regenerates and resets on new selec
   assert.equal(requests.length,1);
   tools.popup.switch('explain');
   assert.equal(tools.popup.current.detailed,true);
-  tools.popup.switch('note');
-  assert.equal(tools.popup.notePayload().body,'详细定义及小例子');
+  assert.equal(tools.popup.current.result.content,'详细定义及小例子');
   assert.equal(new SelectionSession(source,'course').tabs.explain.detailed,false);
 });
 test('rapid drawer reversals finish in the latest state and restore focus', async () => {
@@ -76,11 +66,11 @@ test('rapid drawer reversals finish in the latest state and restore focus', asyn
   globalThis.document = {getElementById: id => elements.get(id), activeElement: {inMenu:true}, dispatchEvent: event => events.push(event.type)};
   globalThis.matchMedia = () => ({matches:false});
   globalThis.CustomEvent = class extends Event {};
-  const shell = {};
-  Shell.prototype.toggleMenu.call(shell, false);
+  const shell = Object.create(Shell.prototype);
+  shell.toggleMenu(false);
   assert.equal(elements.get('course-menu').inert,true);
   assert.equal(document.activeElement,elements.get('menu-button'));
-  Shell.prototype.toggleMenu.call(shell, true);
+  shell.toggleMenu(true);
   await new Promise(resolve => setTimeout(resolve,270));
   assert.equal(elements.get('course-menu').hidden,false); assert.equal(elements.get('course-menu').inert,false);
   assert.equal(elements.get('menu-button').attributes['aria-expanded'],'true');
@@ -97,13 +87,16 @@ test('late replies cannot overwrite a changed tab or a new selection', async () 
   globalThis.document = {getElementById: () => toolbar};
   const tools = Object.create(SelectionTools.prototype);
   tools.view = {hide() {}}; tools.render = () => {};
+  tools.agentRun = new AgentRunController();
   tools.popup = new SelectionSession(source, 'course');
   const first = tools.request();
+  await Promise.resolve();
   tools.open('ask');
   pending.shift()({ok: true, json: async () => ({content: 'late translation'})});
   await first;
   assert.equal(tools.popup.action, 'ask'); assert.equal(tools.popup.tabs.translate.result, null);
   tools.open('translate');
+  await Promise.resolve();
   tools.clear(); tools.popup = new SelectionSession({...source, selected_text: 'new'}, 'course');
   pending.shift()({ok: true, json: async () => ({content: 'old selection'})});
   await new Promise(resolve => setTimeout(resolve, 0));

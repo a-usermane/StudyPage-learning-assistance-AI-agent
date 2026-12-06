@@ -1,23 +1,19 @@
 """Course context lifecycle; generated content is weak disambiguation context."""
 import asyncio
-import hashlib
-import json
 from backend.domain.models import StudyError,new_id,now
 from backend.domain.ports import LibraryRepository
 from backend.domain.agent import ProfileRegistry
 from backend.domain.text_operations import OverviewStore, OverviewGenerator
+from backend.service.course_materials import CourseMaterials
 
 class CourseOverviewService:
     def __init__(self,repository: LibraryRepository,registry: ProfileRegistry,store: OverviewStore,generator: OverviewGenerator):
         self.repo,self.registry,self.store,self.generator=repository,registry,store,generator
+        self.materials = CourseMaterials(repository)
         self.active={}
 
-    def fingerprint(self,course_id,docs=None):
-        docs=self.repo.documents(course_id) if docs is None else docs
-        return hashlib.sha256(json.dumps(sorted((d['id'],d['sha256']) for d in docs),sort_keys=True).encode()).hexdigest()
-
     def get(self,course_id):
-        course=self.repo.course(course_id); fingerprint=self.fingerprint(course_id)
+        course=self.repo.course(course_id); fingerprint=self.materials.snapshot(course_id).fingerprint
         row=self.store.load(course_id) or dict(course_name=course['name'],fields=[],main_content='',supplement='',version='0',origin='missing',coverage={})
         try:
             self.validate(row['course_name'],row['fields'],row['main_content'],row['supplement'])
@@ -39,7 +35,7 @@ class CourseOverviewService:
         # Supplement-only edits do not claim that stale material was reviewed.
         content_changed=any(old.get(k)!=v for k,v in [('course_name',course_name),('fields',fields),('main_content',main_content)])
         value={**old,'course_name':course_name,'fields':fields,'main_content':main_content,'supplement':supplement,'origin':'manual',
-               'input_fingerprint':self.fingerprint(course_id) if content_changed else old.get('input_fingerprint'),
+               'input_fingerprint':self.materials.snapshot(course_id).fingerprint if content_changed else old.get('input_fingerprint'),
                'coverage':old.get('coverage',{})}
         self.store.save(course_id,value,expected_version)
         return self.get(course_id)
@@ -64,9 +60,8 @@ class CourseOverviewService:
         elif not snapshot.models[snapshot.profiles['course_overview']['model']].get('api_key'):
             row.update(status='pending',detail='尚未配置模型密钥，请在设置中保存后重新生成。')
         else:
-            docs=self.repo.documents(course_id)
-            fingerprint=self.fingerprint(course_id,docs)
-            task=asyncio.create_task(self._generate(course_id,course,old,snapshot,row,docs,fingerprint))
+            materials = self.materials.snapshot(course_id)
+            task=asyncio.create_task(self._generate(course_id,course,old,snapshot,row,materials))
             self.active[course_id]=(task,row)
             def finished(done):
                 if done.cancelled() and self.active.get(course_id,(None,))[0] is done:
@@ -76,28 +71,21 @@ class CourseOverviewService:
         self.store.run(course_id,row['run_id'],row)
         return dict(row)
 
-    async def _generate(self,course_id,course,old,snapshot,row,docs,fingerprint):
+    async def _generate(self,course_id,course,old,snapshot,row,materials):
+        fingerprint = materials.fingerprint
         def update(detail,calls):
             row.update(status='running',detail=detail,calls=calls)
             self.store.run(course_id,row['run_id'],row)
         try:
             async with asyncio.timeout(snapshot.profiles['course_overview'].get('timeout',300)):
-                pages=[]; unread=[];read_pages=0;processed_pages=0
-                for doc in docs:
-                    for number in range(1,doc['pages']+1):
-                        text=self.repo.page_text(doc['id'],number,number)
-                        if text.strip():
-                            read_pages+=1;pages.append(dict(document_id=doc['id'],name=doc['name'],page=number,text=text))
-                        else:unread.append(dict(document_id=doc['id'],name=doc['name'],page=number))
-                        processed_pages+=1
-                        if processed_pages%20==0:await asyncio.sleep(0)
-                row['coverage']={'read_pages':read_pages,'total_pages':sum(d['pages'] for d in docs),'unread_pages':unread,'user_only':not pages}
+                extracted = await self.materials.read(materials)
+                pages, row["coverage"] = extracted.pages, extracted.coverage
                 if not pages and not old.get('supplement','').strip():
                     raise StudyError('没有可读取正文或补充说明，未调用模型；扫描 PDF 尚不支持 OCR。')
                 update('读取资料完成',0)
                 result=await self.generator.generate(snapshot,course_id,course['name'],old.get('supplement',''),pages,fingerprint,update)
                 self.validate(result['course_name'],result['fields'],result['main_content'],old.get('supplement',''))
-                if self.fingerprint(course_id)!=fingerprint:raise StudyError('生成期间资料发生变化，请重新生成。',409)
+                if self.materials.snapshot(course_id).fingerprint!=fingerprint:raise StudyError('生成期间资料发生变化，请重新生成。',409)
                 self.store.save(course_id,{**result,'supplement':old.get('supplement',''),'origin':'generated','input_fingerprint':fingerprint,
                         'prompt_version':snapshot.version,'coverage':row['coverage']},old['version'])
                 row.update(status='complete',detail='课程概况已生成。')

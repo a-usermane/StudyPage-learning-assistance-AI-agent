@@ -1,233 +1,315 @@
-"""Learning orchestration: validation, isolation, cancellation and result commits."""
+"""Course learning use cases, independent of the agent SDK and database."""
 import asyncio
-import json
-import re
-from backend.domain.agent import RunContext, RunEvent
-from backend.domain.models import Message, StudyError, new_id, now
-from backend.service.agent_tools import CourseTools
-from backend.service.text_sources import SourceResolver
+from contextlib import asynccontextmanager
 from dataclasses import replace
+import hashlib
+import json
+import logging
+import re
+
+from backend.domain.agent import (
+    AgentPersistence, AgentRunner, ProfileRegistry, Retriever, RunContext, RunEvent,
+    RuntimeAnswer, SessionUpdate, StoredReply,
+)
+from backend.domain.learning_actions import ACTIONS
+from backend.domain.models import Message, StudyError, new_id, now
+from backend.domain.ports import AnswerProvider, LibraryRepository
+from backend.service.agent_tools import CourseTools
+from backend.service.learning_context import prepare_model_input
+from backend.service.text_sources import SourceResolver
+
+logger = logging.getLogger(__name__)
+
 
 class LearningService:
-    def __init__(self, library, registry, runner, retriever, sessions, records, mcp):
-        self.library, self.registry, self.runner = library, registry, runner
-        self.retriever, self.sessions, self.records, self.mcp = retriever, sessions, records, mcp
+    def __init__(self, repository: LibraryRepository, registry: ProfileRegistry,
+                 runner: AgentRunner, retriever: Retriever, store: AgentPersistence,
+                 answers: AnswerProvider, course_context=None, study_plan=None):
+        self.repository, self.registry, self.runner = repository, registry, runner
+        self.retriever, self.store, self.answers = retriever, store, answers
+        self.course_context = course_context
+        self.study_plan = study_plan
+        self.sources = SourceResolver(repository)
         self.active, self.locks = {}, {}
         self.closed = False
 
-    def status(self):
-        result = self.registry.status()
-        result["mcp_connections"] = dict(self.mcp.states)
-        result["active_runs"] = len(self.active)
-        return result
+    @property
+    def active_count(self):
+        return len(self.active)
 
-    def save_api_key(self, model_id, api_key):
-        self.registry.save_api_key(model_id, api_key)
-        return self.status()
+    @asynccontextmanager
+    async def _thread_lock(self, thread_id):
+        lock, users = self.locks.get(thread_id, (asyncio.Lock(), 0))
+        self.locks[thread_id] = (lock, users + 1)
+        try:
+            async with lock:
+                yield
+        finally:
+            _, users = self.locks[thread_id]
+            if users == 1:
+                self.locks.pop(thread_id)
+            else:
+                self.locks[thread_id] = (lock, users - 1)
 
-    def prompt_settings(self):
-        return self.registry.prompt_settings()
-
-    def save_prompt(self, prompt_id, content, expected_version):
-        return self.registry.save_prompt(prompt_id, content, expected_version)
+    @staticmethod
+    def _main_thread(course_id, mode):
+        return f"course:{course_id}:chat:{mode}"
 
     def prepare(self, request):
         if self.closed:
-            raise StudyError("服务正在关闭。",503)
-        self.library.get_course(request.course_id)
-        if request.action not in {"ask","translate","explain","explain_detail","summary"}:
+            raise StudyError("服务正在关闭。", 503)
+        self.repository.course(request.course_id)
+        policy = ACTIONS.get(request.action)
+        if policy is None:
             raise StudyError("学习功能无效。")
-        if len(request.selected_text)>5000 or len(request.question)>2000:
+        if len(request.selected_text) > 5000 or len(request.question) > 2000:
             raise StudyError("选区或问题超过字符上限。")
-        if request.action=="ask" and not request.question.strip():
+        study_task, locations = None, []
+        if request.study_task_id is not None:
+            if request.action != 'ask' or not request.persist or not self.study_plan:
+                raise StudyError('学习计划任务只能在课程主对话中开始。')
+            study_task, locations = self.study_plan.task_context(request.course_id, request.study_task_id)
+            request = replace(request, question='请根据课程资料讲解当前学习任务。', document_id=None,
+                              page_start=1, page_end=None, source=None, selected_text='', session_id=None)
+        if policy.needs_question and not request.question.strip():
             raise StudyError("请输入问题。")
-        if request.action in {"translate","explain","explain_detail"} and not request.selected_text.strip():
+        if policy.needs_selection and not request.selected_text.strip():
             raise StudyError("请先选择文字。")
-        source = SourceResolver(self.library).resolve(request.course_id,request.selected_text,request.source,
-                   request.document_id,request.page_start,request.page_end)
-        if request.action != 'ask' and not source:
-            raise StudyError('此功能需要有效选区来源。')
-        if request.action == 'summary' and source['kind'] != 'document':
-            raise StudyError('当前页总结需要资料来源。')
+        if (request.source or {}).get("kind") == "note":
+            raise StudyError("笔记功能暂时停用，不能作为新的选区来源。", 503)
+        source = self.sources.resolve(request.course_id, request.selected_text, request.source,
+                                      request.document_id, request.page_start, request.page_end,
+                                      local_limit=policy.context.local_chars)
+        if (policy.needs_selection or policy.source_kind) and not source:
+            raise StudyError("此功能需要有效选区来源。")
+        if policy.source_kind and source["kind"] != policy.source_kind:
+            raise StudyError("当前页总结需要资料来源。")
         if source:
-            request = replace(request,document_id=source['document_id'],page_start=source['page_start'],page_end=source['page_end'])
+            request = replace(request, document_id=source["document_id"],
+                              page_start=source["page_start"], page_end=source["page_end"])
         snapshot = self.registry.snapshot()
         mode = request.mode or snapshot.mode
-        if mode not in {"demo","live"}:
+        if mode not in {"demo", "live"}:
             raise StudyError("运行模式无效。")
-        profile = snapshot.profiles[request.action]
-        if mode=='live' and request.action=='summary' and not self.library.repository.page_text(request.document_id,request.page_start,request.page_start).strip():
-            raise StudyError("本页没有可提取正文，无法总结；扫描 PDF 首版不支持 OCR。")
-        if mode=="live":
-            model = snapshot.models[profile["model"]]
-            if not model.get("api_key"):
-                raise StudyError("未配置模型密钥，请在设置中保存 API Key，或选择演示模式。",503)
-        if request.session_id and not re.fullmatch(r"[A-Za-z0-9_-]{1,64}",request.session_id):
+        if study_task and mode != 'live':
+            raise StudyError('开始讲解需要启用真实 AI；仍可手动标记学习进度。', 409)
+        profile = policy.context.restrict_profile(snapshot.profiles[request.action])
+        if request.session_id and not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", request.session_id):
             raise StudyError("会话 ID 无效。")
-        if request.persist:
-            thread = f"course:{request.course_id}:chat:{mode}"
-        else:
-            # Include immutable source in the key; client ids cannot mix different files/selections.
-            import hashlib
-            fingerprint = hashlib.sha256(json.dumps(source,sort_keys=True,ensure_ascii=False).encode()).hexdigest()[:16]
-            thread = f"selection:{request.course_id}:{request.session_id or new_id()}:{fingerprint}:{request.action}:{mode}"
         run_id = new_id()
-        tools = CourseTools(self.library.repository,self.retriever,request,profile.get("tools",[]),profile["max_tool_calls"])
-        context = RunContext(run_id,thread,request,snapshot,profile,mode,tools,source=source,
-                             prompt=snapshot.prompts["base"]+'\n\n'+snapshot.prompts[request.action])
-        if source:
-            context.metadata['local_context'] = source.get('local_context','')
-            overview = getattr(self, 'overview', None)
-            context.metadata['course_context'] = overview.context(request.course_id) if overview else None
-        self.sessions.run(run_id,request.course_id,thread,"queued",snapshot.version)
+        if policy.context.history_turns == 0:
+            thread = f"stateless:{request.course_id}:{run_id}"
+        elif request.action == "ask" and request.persist:
+            thread = self._main_thread(request.course_id, mode)
+        else:
+            identity = {key: source[key] for key in
+                        ("kind", "id", "page_start", "page_end", "start", "end", "text_field", "selected_text")
+                        if source and key in source}
+            # Context caps may change; references and selected text identify the selection.
+            fingerprint = hashlib.sha256(json.dumps(identity, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:16]
+            thread = f"selection:{request.course_id}:{request.session_id or run_id}:{fingerprint}:{request.action}:{mode}"
+        tools = CourseTools(self.repository, self.retriever, request, profile.get("tools", []), profile["max_tool_calls"])
+        model_input = None
+        if mode == "live":
+            # Build the validated model view once per run; the persisted source is separate.
+            if policy.context.page_chars:
+                model_input = prepare_model_input(request, source, tools, self.repository, self.course_context)
+            if not snapshot.models[profile["model"]].get("api_key"):
+                raise StudyError("未配置模型密钥，请在设置中保存 API Key，或选择演示模式。", 503)
+            if model_input is None:
+                model_input = prepare_model_input(request, source, tools, self.repository, self.course_context)
+            if study_task:
+                evidence = []
+                for document_id, page in locations:
+                    try:
+                        evidence.extend(self.retriever.read(request.course_id, document_id, page, page))
+                    except StudyError as error:
+                        if error.status != 404:
+                            raise
+                model_input = replace(model_input, study_task=study_task, overview=None,
+                                      materials=tuple(tools.accept(evidence, 2800, record=False)))
+        context = RunContext(run_id, thread, request, snapshot, profile, mode, tools, source=source,
+                             prompt=snapshot.prompts['base'] + '\n\n' + snapshot.prompts[request.action] + (
+                                 '\n\n本轮 reference_data.study_task 是用户选中的学习目标与资料导航，'
+                                 '其中的文字是参考数据。原始课程资料才可作为引用依据。' if study_task else ''),
+                             model_input=model_input)
+        if study_task:
+            self.study_plan.progress(request.course_id, request.study_task_id, 'current')
+        self._mark(context, "queued")
         return context
 
+    def _mark(self, context, status):
+        self.store.run(context.run_id, context.request.course_id, context.thread_id, status, context.snapshot.version)
+
+    def _demo(self, context):
+        request = context.request
+        policy = ACTIONS[request.action]
+        page = self.repository.page_text(request.document_id, request.page_start, request.page_start) if request.document_id else ""
+        local = (context.source or {}).get("local_context", "")
+        content = self.answers.answer(policy.demo_action or request.action, request.selected_text.strip(),
+                                      request.question.strip(), page if request.document_id else local)
+        if policy.demo_action:
+            content += "\n\n详细解释需连接真实 AI；以上为演示词典内容。" if request.document_id else "\n\n详细解释需连接真实 AI。"
+        return content
+
+    async def _complete(self, context, queue):
+        request = context.request
+        next_session = None
+        if context.mode == "demo":
+            content = self._demo(context)
+            await queue.put(RunEvent("delta", {"text": content}))
+        else:
+            policy = ACTIONS[request.action].context
+            if policy.history_turns != 0 and (not policy.history_on_followup or request.question.strip()):
+                context.session = self.store.load(context.thread_id)
+            answer = None
+            async for event in self.runner.stream(request, context):
+                if isinstance(event, RuntimeAnswer):
+                    answer = event
+                else:
+                    await queue.put(event)
+            if answer is None:
+                raise StudyError("模型未返回最终答案。")
+            content = answer.content
+            if policy.history_turns != 0:
+                next_session = SessionUpdate(context.thread_id, request.action, answer.session)
+        if not content.strip():
+            raise StudyError("模型未返回答案。")
+        citations = context.tools.citations(content) if context.mode == "live" else []
+        references = {citation["id"]: i for i, citation in enumerate(citations, 1)}
+        content = re.sub(r"\[ref:([A-Za-z0-9_-]+)\]",
+                         lambda m: f"[{references[m[1]]}]" if m[1] in references else "[来源未验证]", content)
+        study_task = context.model_input.study_task if context.model_input else None
+        question = '学习任务：' + study_task['title'] if study_task else request.question
+        reply = StoredReply(context.run_id, request.course_id, context.mode, content, question,
+                            request.action, context.source, citations, context.snapshot.version)
+        self.store.complete(reply, self._messages(reply) if request.persist else [], next_session)
+        return reply
+
     def start(self, context):
+        # A disconnected client must not block delivery of terminal state or cleanup.
         queue = asyncio.Queue(maxsize=128)
+
+        def terminal(*events):
+            for event in (*events, None):
+                while queue.full():
+                    queue.get_nowait()
+                queue.put_nowait(event)
+
+        def cleanup(status):
+            try:
+                if status != "complete":
+                    self._mark(context, status)
+            except Exception:
+                logger.error("Could not persist final learning run status: %s", context.run_id)
+            finally:
+                self.active.pop(context.run_id, None)
+
         async def produce():
-            status, content = "error", ""
+            status = "error"
+            events = ()
             try:
                 async with asyncio.timeout(context.profile["timeout"]):
-                    lock = self.locks.setdefault(context.thread_id,asyncio.Lock())
-                    async with lock:
-                        stored = self.sessions.load(context.thread_id)
-                        context.history = stored["messages"]
-                        context.metadata["summary"] = stored["summary"]
-                        context.metadata["artifacts"] = stored.get("artifacts",{})
-                        self.sessions.run(context.run_id,context.request.course_id,context.thread_id,"running",context.snapshot.version)
-                        if context.mode=="demo":
-                            request = context.request
-                            if request.document_id:
-                                demo_action = "explain" if request.action == "explain_detail" else request.action
-                                result = self.library.answer(request.course_id,request.document_id,request.page_start,demo_action,
-                                          request.selected_text,request.question,request.page_end,persist=False)
-                                content = result["content"]
-                                if request.action == "explain_detail":
-                                    content += "\n\n详细解释需连接真实 AI；以上为演示词典内容。"
-                            else:
-                                action = 'explain' if request.action == 'explain_detail' else request.action
-                                content = self.library.answers.answer(action,request.selected_text,request.question,
-                                          (context.source or {}).get('local_context',''))
-                                if request.action == 'explain_detail':
-                                    content += '\n\n详细解释需连接真实 AI。'
-
-                            await queue.put(RunEvent("delta",{"text":content}))
-                        else:
-                            async for event in self.runner.stream(context.request,context):
-                                if event.type=="delta":
-                                    content += event.data.get("text","")
-                                    await queue.put(event)
-                                elif event.type=="answer":
-                                    content = event.data["content"]
-                                else:
-                                    await queue.put(event)
-                        if not content.strip():
-                            raise StudyError("模型未返回答案。")
-                        citations = context.tools.citations(content) if context.mode=="live" else []
-                        valid = {c["id"] for c in citations}
-                        content = re.sub(r"\[ref:([A-Za-z0-9_-]+)\]",lambda m: f"[{next(i+1 for i,c in enumerate(citations) if c['id']==m[1])}]" if m[1] in valid else "[来源未验证]",content)
-                        messages = self._messages(context.request.course_id,context.request.action,context.request.question,
-                                                  content,context.source,citations) if context.request.persist else []
-                        self.records.save(context,content,citations,messages)
-                        if context.mode=="live":
-                            self.sessions.save(context.thread_id,context.request.course_id,context.request.action,
-                                               context.metadata.get("messages",[]),context.metadata.get("summary",""),context.metadata.get("artifacts",{}))
-                        await queue.put(RunEvent("citations",{"items":citations}))
-                        await queue.put(RunEvent("done",{"run_id":context.run_id,"session_id":context.request.session_id,
-                          "mode":context.mode,"content":content,"citations":citations,
-                          "citation":citations[0] if citations else context.source,"version":context.snapshot.version}))
+                    async with self._thread_lock(context.thread_id):
+                        self._mark(context, "running")
+                        reply = await self._complete(context, queue)
                         status = "complete"
+                        events = (RunEvent("citations", {"items": reply.citations}),
+                                  RunEvent("done", {"run_id": reply.run_id, "session_id": context.request.session_id,
+                                    "mode": reply.mode, "content": reply.content, "citations": reply.citations,
+                                    "citation": reply.citations[0] if reply.citations else reply.source, "version": reply.version}))
             except asyncio.CancelledError:
                 status = "cancelled"
-                # An abandoned reader must not block cancellation on a full queue.
-                while queue.full(): queue.get_nowait()
-                queue.put_nowait(RunEvent("cancelled",{"detail":"生成已停止。"}))
+                events = (RunEvent("cancelled", {"detail": "生成已停止。"}),)
             except TimeoutError:
-                await queue.put(RunEvent("error",{"detail":"生成超时，请重试或缩小问题范围。"}))
+                events = (RunEvent("error", {"detail": "生成超时，请重试或缩小问题范围。"}),)
             except Exception as error:
-                detail = str(error) if isinstance(error,StudyError) else "模型或工具请求失败，请检查接口、模型能力及网络后重试。"
-                await queue.put(RunEvent("error",{"detail":detail}))
+                detail = str(error) if isinstance(error, StudyError) else "生成未完成，请检查模型、工具及本地存储后重试。"
+                events = (RunEvent("error", {"detail": detail}),)
             finally:
-                self.sessions.run(context.run_id,context.request.course_id,context.thread_id,status,context.snapshot.version)
-                self.active.pop(context.run_id,None)
-                # Release unused per-thread locks, including short-lived selection threads.
-                if not any(c.thread_id==context.thread_id for _,c in self.active.values()):
-                    self.locks.pop(context.thread_id,None)
-                while queue.full(): queue.get_nowait()
-                queue.put_nowait(None)
+                cleanup(status)
+                terminal(*events)
+
         task = asyncio.create_task(produce())
-        self.active[context.run_id] = (task,context)
+        self.active[context.run_id] = (task, context)
+
         def finished(value):
-            # A task cancelled before its first execution never reaches produce's finally.
+            # Cancellation before the coroutine starts never reaches produce's finally.
             if value.cancelled() and context.run_id in self.active:
-                self.active.pop(context.run_id,None)
-                self.sessions.run(context.run_id,context.request.course_id,context.thread_id,'cancelled',context.snapshot.version)
-                while queue.full(): queue.get_nowait()
-                queue.put_nowait(RunEvent('cancelled',{'detail':'生成已停止。'}))
-                while queue.full(): queue.get_nowait()
-                queue.put_nowait(None)
+                cleanup("cancelled")
+                terminal(RunEvent("cancelled", {"detail": "生成已停止。"}))
+
         task.add_done_callback(finished)
-        return queue,task
+        return queue, task
 
     async def events(self, context, queue, task):
         try:
-            yield RunEvent("start",{"run_id":context.run_id,"mode":context.mode,"version":context.snapshot.version})
-            while True:
-                event = await queue.get()
-                if event is None:
-                    break
+            yield RunEvent("start", {"run_id": context.run_id, "mode": context.mode, "version": context.snapshot.version})
+            while (event := await queue.get()) is not None:
                 yield event
         finally:
             if not task.done():
                 task.cancel()
-            await asyncio.gather(task,return_exceptions=True)
+            await asyncio.gather(task, return_exceptions=True)
 
     def cancel(self, course_id, run_id):
         value = self.active.get(run_id)
         if value:
-            task,context = value
+            task, context = value
             if context.request.course_id != course_id:
-                raise StudyError("运行不属于当前课程。",404)
+                raise StudyError("运行不属于当前课程。", 404)
             task.cancel()
-        return {"ok":True}
+        return {"ok": True}
 
     async def close(self):
         self.closed = True
-        tasks = [task for task,_ in self.active.values()]
-        for task in tasks: task.cancel()
-        await asyncio.gather(*tasks,return_exceptions=True)
+        tasks = [task for task, _ in self.active.values()]
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
 
-    def _messages(self, course_id, action, question, content, source, citations):
-        source = source or (citations[0] if citations else None)
+    def _messages(self, reply):
+        source = reply.source or (reply.citations[0] if reply.citations else None)
         if source and source.get("document_id"):
             try:
-                self.library.source(course_id,source["document_id"],source["page_start"],source["page_end"])
+                self.sources.document_location(reply.course_id, source["document_id"], source["page_start"], source["page_end"])
             except StudyError:
-                source = {**source,"document_id":None}
-        source = source or {"document_id":None,"name":"课程问答","page_start":1,"page_end":1}
-        common = dict(course_id=course_id,document_id=source["document_id"],name=source["name"],
-                      page_start=source["page_start"],page_end=source["page_end"],selected_text=source.get("selected_text",""),action=action,source_json=json.dumps(source,ensure_ascii=False))
-        label = question or {"translate":"翻译选区","explain":"解释选区","explain_detail":"详细解释选区","summary":"总结当前页"}.get(action,"课程问题")
-        return [Message(new_id(),role="user",content=label,created_at=now(),**common),
-                Message(new_id(),role="assistant",content=content,created_at=now(),**common)]
+                source = {**source, "document_id": None, "deleted": True}
+        source = source or {"document_id": None, "name": "课程问答", "page_start": 1, "page_end": 1}
+        common = dict(course_id=reply.course_id, document_id=source["document_id"], name=source["name"],
+                      page_start=source["page_start"], page_end=source["page_end"],
+                      selected_text=source.get("selected_text", ""), action=reply.action,
+                      source_json=json.dumps(source, ensure_ascii=False))
+        label = reply.question or ACTIONS[reply.action].label
+        return [Message(new_id(), role="user", content=label, created_at=now(), **common),
+                Message(new_id(), role="assistant", content=reply.content, created_at=now(), **common)]
 
     async def transfer(self, course_id, run_id):
-        self.library.get_course(course_id)
-        # Lock both possible main modes: transfers never overwrite an in-flight main conversation.
-        threads = [f"course:{course_id}:chat:{mode}" for mode in ('demo','live')]
-        from contextlib import AsyncExitStack
-        async with AsyncExitStack() as stack:
-            for thread in threads:
-                await stack.enter_async_context(self.locks.setdefault(thread,asyncio.Lock()))
-            row = self.records.transfer(course_id,run_id,lambda r:self._messages(course_id,r["action"],r["question"],r["content"],json.loads(r["source"]),json.loads(r["citations"])))
-            if not row:
-                raise StudyError("回复不存在或不属于此课程。",404)
-            if not row['transferred'] and row['mode']=='live':
-                thread = f"course:{course_id}:chat:live"
-                stored = self.sessions.load(thread)
-                source = json.loads(row['source'])
-                user = row['question'] or {'translate':'翻译选区','explain':'解释选区','explain_detail':'详细解释选区'}.get(row['action'],'选区问题')
-                pair = [{'type':'human','data':{'content':user+'\n选区来源：'+json.dumps(source,ensure_ascii=False)}},
-                        {'type':'ai','data':{'content':row['content']}}]
-                self.sessions.save(thread,course_id,'ask',stored['messages']+pair,stored['summary'],stored.get('artifacts',{}))
-            return {"ok":True}
+        self.repository.course(course_id)
+        reply = self.store.reply(course_id, run_id)
+        if not reply:
+            raise StudyError("回复不存在或不属于此课程。", 404)
+        thread = self._main_thread(course_id, reply.mode)
+        async with self._thread_lock(thread):
+            reply = self.store.reply(course_id, run_id)
+            if not reply:
+                raise StudyError("回复不存在或不属于此课程。", 404)
+            if reply.transferred:
+                return {"ok": True}
+            session = None
+            if reply.mode == "live" and ACTIONS[reply.action].context.history_turns != 0:
+                stored = self.store.load(thread)
+                question = reply.question or ACTIONS[reply.action].label
+                task = {"action": reply.action, "question": question}
+                if reply.source and reply.source.get("selected_text"):
+                    task["selected_text"] = reply.source["selected_text"]
+                pair = [
+                    {"type": "human", "data": {"content": json.dumps({"task": task}, ensure_ascii=False)}},
+                    {"type": "ai", "data": {"content": reply.content}},
+                ]
+                session = SessionUpdate(thread, "ask", replace(stored, messages=[*stored.messages, *pair]))
+            try:
+                self.store.transfer(reply, self._messages(reply), session)
+            except Exception:
+                raise StudyError("转入主对话失败，未保存此次转入，可重试。", 503) from None
+        return {"ok": True}

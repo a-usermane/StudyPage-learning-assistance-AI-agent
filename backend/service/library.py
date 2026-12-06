@@ -6,6 +6,7 @@ from pathlib import PurePosixPath
 from backend.domain.models import (CATEGORIES, SUPPORTED_EXTENSIONS, Course, Document,
                                   Message, Note, Source, StudyError, new_id, now)
 from backend.domain.ports import LibraryRepository, FileStore, DocumentParser, AnswerProvider
+from backend.service.text_sources import SourceResolver
 
 class LibraryService:
     def __init__(self, repository: LibraryRepository, files: FileStore,
@@ -13,6 +14,7 @@ class LibraryService:
         self.repository, self.files = repository, files
         self.parser, self.answers = parser, answers
         self.upload_limit = upload_limit
+        self.sources = SourceResolver(repository)
 
     def create_course(self, name):
         return self.repository.create_course(Course.create(name))
@@ -78,10 +80,7 @@ class LibraryService:
 
     def source(self, course_id, document_id, page_start, page_end=None):
         self.repository.course(course_id)
-        document = self.repository.document(document_id)
-        source = Source(document_id, page_start, page_end or page_start)
-        source.validate(document, course_id)
-        return document, source
+        return self.sources.document_location(course_id, document_id, page_start, page_end)
 
     def read_page(self, document_id, page):
         document = self.repository.document(document_id)
@@ -143,18 +142,17 @@ class LibraryService:
             raise StudyError("笔记不能为空。")
         if len(selected) > 5000 or len(body) > 10000:
             raise StudyError("笔记超过字符上限。")
-        from backend.service.text_sources import SourceResolver
         self.get_course(course_id)
-        resolved = SourceResolver(self).resolve(course_id,selected,source,document_id,page_start,page_end)
+        resolved = self.sources.resolve(course_id,selected,source,document_id,page_start,page_end)
         if not resolved:
             raise StudyError('保存笔记需要有效来源。')
         if run_id:
             result = self.repository.result(run_id)
-            previous = json.loads(result['source'] or 'null') or {}
+            previous = result['source'] or {}
             keys = ('kind','id','start','end','text_field','document_id','page_start','page_end','selected_text')
             if result['course_id'] != course_id or any(previous.get(k) != resolved.get(k) for k in keys):
                 raise StudyError('回复与笔记选区来源不一致。')
-            resolved['citations'] = json.loads(result['citations'])
+            resolved['citations'] = result['citations']
             demo = demo or result['mode'] == 'demo'
         note = Note(new_id(), course_id, resolved['document_id'], resolved['name'], resolved['page_start'],
                     resolved['page_end'], selected, body, demo, now(), json.dumps(resolved,ensure_ascii=False))

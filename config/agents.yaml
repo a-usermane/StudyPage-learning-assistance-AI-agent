@@ -7,7 +7,7 @@ profiles:
   ask:
     workflow: course_qa
     prompt: prompts/course-qa.md
-    tools: [list_documents, search_documents, read_pages, search_notes, terminology]
+    tools: [list_documents, search_documents, read_pages, terminology]
     skills: [course-concepts]
   translate:
     workflow: direct_translation
@@ -17,16 +17,23 @@ profiles:
   explain:
     workflow: contextual_explanation
     prompt: prompts/explain.md
-    tools: [search_documents, read_pages, terminology]
-    skills: [course-concepts]
+    tools: [search_documents, read_pages]
+    skills: []
   explain_detail:
     workflow: contextual_explanation
     prompt: prompts/explain-detail.md
-    tools: [search_documents, read_pages, terminology]
+    tools: [search_documents, read_pages]
     skills: [course-concepts]
   course_overview:
     workflow: course_overview
     prompt: prompts/course-overview.md
+    tools: []
+    skills: []
+    timeout: 300
+    max_model_calls: 30
+  study_plan:
+    workflow: study_plan
+    prompt: prompts/study-plan.md
     tools: []
     skills: []
     timeout: 300

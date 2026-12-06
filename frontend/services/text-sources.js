@@ -7,11 +7,8 @@ export function sourceReference(value) {
   return ref;
 }
 export function operationPayload(value) {
-  if (!value.kind) {
-    const {rect, ...legacy} = value;
-    return legacy;
-  }
-  return {source: sourceReference(value), selected_text: value.selected_text};
+  if (!value?.kind && !value?.document_id) return {};
+  return {source: sourceReference(value), selected_text: value.selected_text || ''};
 }
 export function sourceKey(value) {
   return JSON.stringify([value.course_id, sourceReference(value), value.selected_text]);

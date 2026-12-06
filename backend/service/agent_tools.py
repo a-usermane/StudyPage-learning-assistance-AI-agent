@@ -1,5 +1,6 @@
 """Course-bound tools and per-run evidence ledger, independent of the agent SDK."""
 from backend.domain.models import StudyError
+from backend.domain.learning_actions import ACTIONS
 
 class CourseTools:
     def __init__(self, repository, retriever, request, allowed, max_calls):
@@ -15,7 +16,11 @@ class CourseTools:
         if self.calls > self.max_calls:
             raise StudyError("本次工具调用已达到限制，请缩小问题范围。")
 
-    def accept(self, rows, limit=6000):
+    def record_evidence(self, rows):
+        for row in rows:
+            self.evidence[row["id"]] = row
+
+    def accept(self, rows, limit=6000, *, record=True):
         result, used = [], 0
         for row in rows:
             if used >= limit:
@@ -25,20 +30,22 @@ class CourseTools:
             row["text"] = row["text"][:min(2000,limit-used)]
             row['truncated'] = len(row['text']) < original_length
             used += len(row["text"])
-            self.evidence[row["id"]] = row
             result.append(row)
+        if record:
+            self.record_evidence(result)
         return result
 
-    def current(self):
+    def current(self, limit=3000, *, record=True):
         r = self.request
-        return self.accept(self.retriever.read(r.course_id,r.document_id,r.page_start,r.page_start),3000) if r.document_id else []
+        return self.accept(self.retriever.read(r.course_id, r.document_id, r.page_start, r.page_start),
+                           limit, record=record) if r.document_id else []
 
     def list_documents(self):
         return [{key: doc[key] for key in ("id", "name", "category", "pages")} for doc in self.repository.documents(self.request.course_id)][:100]
 
     def search_documents(self, query, document_id=None, scope="current"):
         r = self.request
-        if r.action in {"explain", "explain_detail"} and r.document_id:
+        if ACTIONS[r.action].document_tools_only and r.document_id:
             if document_id and document_id != r.document_id:
                 raise StudyError("解释仅允许搜索当前文件。")
             document_id = r.document_id
@@ -48,7 +55,7 @@ class CourseTools:
 
     def read_pages(self, document_id, start, end=None):
         r = self.request
-        if r.action in {"explain", "explain_detail"} and r.document_id and document_id != r.document_id:
+        if ACTIONS[r.action].document_tools_only and r.document_id and document_id != r.document_id:
             raise StudyError("解释仅允许读取当前文件。")
         return self.accept(self.retriever.read(r.course_id,document_id,start,end or start))
 

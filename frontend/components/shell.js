@@ -10,8 +10,11 @@ export class Shell {
     $('settings-button').onclick = () => { location.hash = '#/settings'; };
     $('plugins-button').onclick = () => this.help('本地学习插件', '插件通过 plugins 目录中的 plugin.yaml 配置启停，可组合提示词、Skill 和只读 MCP。修改后到设置页重载配置，状态也会在设置页显示。');
     $('menu-button').onclick = () => this.toggleMenu();
-    $('menu-close').onclick = $('drawer-backdrop').onclick = () => this.toggleMenu(false);
-    $('menu-new').onclick = $('home-new').onclick = () => commands.newCourse();
+    $('menu-close').onclick = () => this.menuPreview ? this.endMenuPreview() : this.toggleMenu(false);
+    $('drawer-backdrop').onclick = () => this.toggleMenu(false);
+    $('menu-new').onclick = () => { this.endMenuPreview(); commands.newCourse(); };
+    $('home-new').onclick = () => commands.newCourse();
+    this.setupMenuPreview();
     $('existing-courses').onclick = () => { $('home-course-list').hidden = false; this.toggleMenu(true); };
     $('help-close').onclick = () => $('help-dialog').close();
     for (const button of document.querySelectorAll('[data-command]')) button.onclick = async () => {
@@ -28,8 +31,8 @@ export class Shell {
           const selection = commands.getSelection();
           if (selection) { await navigator.clipboard.writeText(selection); notify('已复制所选文字。'); }
         }
-        if (command === 'help') this.help('使用说明', '新建课程并导入资料；按用途切换文件。连续滚动阅读，选中文字后解释、提问或保存笔记。开启“划词翻译”后直接弹出翻译框。每门课程共享聊天记录，点击来源可返回对应页。');
-        if (command === 'demo') this.help('演示模式，未连接 AI', '内置词典仅展示已知术语的通用翻译和释义。未知内容不会生成假翻译，提问只展示问题和原文。当前页内容预览不是 AI 总结。资料、笔记和对话保存在本机，无需外部服务。');
+        if (command === 'help') this.help('使用说明', '新建课程并导入资料；按用途切换文件。连续滚动阅读，选中文字后翻译、解释或提问。开启“划词翻译”后直接弹出翻译框。每门课程共享聊天记录，点击来源可返回对应页。');
+        if (command === 'demo') this.help('演示模式，未连接 AI', '内置词典仅展示已知术语的通用翻译和释义。未知内容不会生成假翻译，提问只展示问题和原文。当前页内容预览不是 AI 总结。资料和对话保存在本机，无需外部服务。');
       } catch (error) { notify(error.message, true); }
     };
     document.addEventListener('pointerdown', event => {
@@ -50,8 +53,55 @@ export class Shell {
     $('help-body').replaceChildren(node('p', '', content));
     $('help-dialog').showModal();
   }
+  setupMenuPreview() {
+    const trigger = $('menu-button'), slot = $('course-menu-slot');
+    const hover = matchMedia('(min-width: 801px) and (any-hover: hover) and (any-pointer: fine)');
+    trigger.addEventListener('pointerenter', event => {
+      if (!hover.matches || event.pointerType !== 'mouse' || state.menuOpen) return;
+      clearTimeout(this.previewCloseTimer);
+      if (!this.menuPreview) {
+        clearTimeout(this.previewOpenTimer);
+        this.previewOpenTimer = setTimeout(() => {
+          if (hover.matches && !state.menuOpen && !document.querySelector('dialog[open]')) this.renderMenuPreview(true);
+        }, 180);
+      }
+    });
+    const leave = event => {
+      if (event.pointerType !== 'mouse') return;
+      clearTimeout(this.previewOpenTimer);
+      clearTimeout(this.previewCloseTimer);
+      if (this.menuPreview) this.previewCloseTimer = setTimeout(() => this.endMenuPreview(), 200);
+    };
+    trigger.addEventListener('pointerleave', leave);
+    slot.addEventListener('pointerenter', () => clearTimeout(this.previewCloseTimer));
+    slot.addEventListener('pointerleave', leave);
+    document.addEventListener('keydown', event => {
+      if (event.key === 'Escape') this.endMenuPreview();
+    });
+    document.addEventListener('pointerdown', event => {
+      if (!trigger.contains(event.target) && !slot.contains(event.target)) this.endMenuPreview();
+    });
+    hover.addEventListener('change', () => this.endMenuPreview());
+  }
+  endMenuPreview() {
+    clearTimeout(this.previewOpenTimer);
+    clearTimeout(this.previewCloseTimer);
+    if (this.menuPreview) this.renderMenuPreview(false);
+  }
+  renderMenuPreview(open) {
+    const menu = $('course-menu'), trigger = $('menu-button');
+    this.menuPreview = open;
+    if (!open && menu.contains(document.activeElement)) trigger.focus();
+    $('content-frame').classList.toggle('menu-preview', open);
+    menu.hidden = menu.inert = !open;
+    menu.setAttribute('aria-hidden', String(!open));
+    trigger.setAttribute('aria-expanded', String(open));
+    trigger.setAttribute('aria-label', open ? '固定展开课程菜单' : '展开课程菜单');
+    $('drawer-backdrop').hidden = true;
+  }
   toggleMenu(open = !state.menuOpen, animate = true) {
     const frame = $('content-frame'), slot = $('course-menu-slot');
+    this.endMenuPreview();
     clearTimeout(this.menuTimer);
     const ticket = this.menuTicket = (this.menuTicket || 0) + 1;
     const motion = animate && !matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -70,12 +120,14 @@ export class Shell {
     $('menu-button').classList.toggle('active', open);
     const finish = () => {
       if (ticket !== this.menuTicket) return;
-      $('course-menu').hidden = !open; $('drawer-backdrop').hidden = !open;
+      $('course-menu').hidden = !open && !this.menuPreview;
+      $('drawer-backdrop').hidden = !open;
       document.dispatchEvent(new Event('layoutend'));
     };
     if (duration) this.menuTimer = setTimeout(finish, duration); else finish();
   }
   showPage(name) {
+    this.endMenuPreview();
     for (const page of ['home', 'course', 'settings']) $(`${page}-page`).hidden = page !== name;
     $('home-button').classList.toggle('active', name === 'home');
     $('settings-button').classList.toggle('active', name === 'settings');
@@ -88,7 +140,7 @@ export class Shell {
     for (const course of state.courses) {
       const button = node('button', 'course-item' + (course.id === activeId ? ' active' : ''));
       button.append(node('strong', '', course.name), node('small', '', `${course.document_count} 份资料`));
-      button.onclick = () => openCourse(course.id);
+      button.onclick = () => { this.endMenuPreview(); openCourse(course.id); };
       list.append(button);
     }
   }

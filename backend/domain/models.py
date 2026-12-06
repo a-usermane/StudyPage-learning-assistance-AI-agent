@@ -1,6 +1,8 @@
 """Framework-independent entities, rules and source positions."""
 from dataclasses import dataclass
 from datetime import datetime, timezone
+import hashlib
+import json
 from uuid import uuid4
 
 DEMO = "演示模式，未连接 AI"
@@ -19,6 +21,10 @@ def new_id():
 
 def now():
     return datetime.now(timezone.utc).isoformat()
+
+def material_fingerprint(documents):
+    identities = sorted((doc['id'], doc['sha256']) for doc in documents)
+    return hashlib.sha256(json.dumps(identities, sort_keys=True).encode()).hexdigest()
 
 def default_category(extension):
     return "code" if extension in CODE_EXTENSIONS else "slides" if extension == ".pptx" else "other"

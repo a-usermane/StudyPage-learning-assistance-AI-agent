@@ -1,5 +1,5 @@
 """SQLite schema and crash-retryable legacy migration, before HTTP starts."""
-from contextlib import contextmanager, closing
+from contextlib import closing
 from dataclasses import asdict
 import hashlib
 import json
@@ -7,9 +7,12 @@ from pathlib import Path
 import shutil
 import sqlite3
 
+from backend.dp.sqlite_connection import connection
+from backend.dp.indexing import index_document
+from backend.domain.text_operations import SourceText
 from backend.domain.models import StudyError, default_category, new_id, now
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 5
 SCHEMA = """
 CREATE TABLE courses (
  id TEXT PRIMARY KEY, name TEXT NOT NULL, status TEXT NOT NULL CHECK(status IN ('pending','ready')), created_at TEXT NOT NULL);
@@ -35,17 +38,6 @@ CREATE INDEX documents_course ON documents(course_id,category);
 CREATE INDEX messages_course ON messages(course_id,created_at);
 CREATE INDEX notes_course ON notes(course_id,created_at);
 """
-
-@contextmanager
-def connection(path):
-    db = sqlite3.connect(path, timeout=15)
-    db.row_factory = sqlite3.Row
-    db.execute("PRAGMA foreign_keys=ON")
-    try:
-        with db:
-            yield db
-    finally:
-        db.close()
 
 def original_path(data_dir, doc):
     return data_dir / "courses" / doc["course_id"] / "materials" / doc["category"] / doc["id"] / ("original" + doc["extension"])
@@ -79,9 +71,10 @@ def initialize(data_dir):
     backup = data_dir / "backups" / "legacy-v1"
     marker = folder / "migration.json"
     manifest_path = backup / "manifest.json"
+    fresh = not target.exists() and not (data_dir / 'library.db').exists() and not manifest_path.exists()
     if target.exists():
         with connection(target) as db:
-            if db.execute("PRAGMA user_version").fetchone()[0] not in {1, 2, SCHEMA_VERSION}:
+            if db.execute("PRAGMA user_version").fetchone()[0] not in {1, 2, 3, 4, SCHEMA_VERSION}:
                 raise RuntimeError("数据库版本不兼容；请保留数据并检查程序版本。")
         if marker.exists() and manifest_path.exists():
             _archive_legacy(data_dir, backup)
@@ -98,6 +91,10 @@ def initialize(data_dir):
     migrate_agent_schema(target, data_dir)
     from backend.dp.text_storage import migrate_text_sources
     migrate_text_sources(target, data_dir)
+    from backend.dp.agent_storage import migrate_agent_sessions
+    migrate_agent_sessions(target, data_dir)
+    from backend.dp.study_plan_storage import migrate_study_plans
+    migrate_study_plans(target, data_dir, fresh)
     with connection(target) as db:
         db.execute("PRAGMA journal_mode=WAL")
         db.execute("DELETE FROM courses WHERE status='pending' AND NOT EXISTS (SELECT 1 FROM documents WHERE course_id=courses.id)")
@@ -206,12 +203,24 @@ class SQLiteLibraryRepository:
             row['citations'] = json.loads(metadata['citations']) if metadata else []
         return row
 
+    def source_text(self, kind, identity, field):
+        if kind == "message":
+            row = self.message(identity)
+            citations = row["citations"]
+        else:
+            row = self.note(identity)
+            citations = (json.loads(row["source_json"] or "null") or {}).get("citations", [])
+        return SourceText(row["course_id"], row[field], row["document_id"], citations)
+
     def result(self, identity):
         with connection(self.path) as db:
             row = db.execute('SELECT * FROM agent_results WHERE run_id=?',(identity,)).fetchone()
             if row is None:
                 raise StudyError('回复不存在。',404)
-            return dict(row)
+            result = dict(row)
+            result["source"] = json.loads(result["source"] or "null")
+            result["citations"] = json.loads(result["citations"])
+            return result
 
     def note(self, identity):
         return self._one('notes', identity, '笔记')
@@ -242,7 +251,6 @@ class SQLiteLibraryRepository:
             _insert(db, "documents", asdict(document))
             db.executemany("INSERT INTO pages VALUES (?,?,?)", [(document.id, i, text) for i, text in enumerate(pages, 1)])
             db.execute("UPDATE courses SET status='ready' WHERE id=?", (document.course_id,))
-            from backend.dp.retrieval import index_document
             index_document(db, document.id)
         return asdict(document)
 

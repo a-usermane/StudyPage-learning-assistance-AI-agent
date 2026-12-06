@@ -37,7 +37,7 @@
   max-height: calc(100dvh - 16px); border-radius: 15px; border-color: #e1e8e4; box-shadow: 0 12px 40px #243b3526; overflow: auto;}
 .popup-header {padding: 9px 10px; gap: 6px; border-bottom: 1px solid #edf1ee; flex-shrink: 0;}
 .popup-tabs {display: flex; flex: 1; position: relative; isolation: isolate; padding: 3px; gap: 3px; background: #f3f6f4; border-radius: 10px;}
-.popup-tabs::before {content: ""; position: absolute; left: 3px; top: 3px; bottom: 3px; width: calc((100% - 15px) / 4); background: white; border-radius: 7px; box-shadow: 0 1px 4px #263b3510; transform: translateX(calc(var(--active-tab, 0) * (100% + 3px))); transition: transform 180ms var(--ease); z-index: -1;}
+.popup-tabs::before {content: ""; position: absolute; left: 3px; top: 3px; bottom: 3px; width: calc((100% - 12px) / 3); background: white; border-radius: 7px; box-shadow: 0 1px 4px #263b3510; transform: translateX(calc(var(--active-tab, 0) * (100% + 3px))); transition: transform 180ms var(--ease); z-index: -1;}
 .popup-tabs button {flex: 1; border: 0; padding: 6px 8px; font-size: 13px; color: #83908a; border-radius: 7px; transition: color 180ms ease;}
 .popup-tabs button.active {background: transparent; color: #344e41; box-shadow: none; font-weight: 600;}
 .popup-close {font-size: 20px; padding: 3px 6px; color: #8a9690;}
@@ -64,8 +64,6 @@
 .popup-actions {padding: 10px 12px; margin: 0; border-top: 1px solid #edf1ee; gap: 4px; flex-shrink: 0;}
 .popup-actions button {font-size: 12px; padding: 7px 9px; white-space: nowrap;}
 .popup-actions #popup-save {margin-left: auto;}
-.selection-popup .popup-attach {display: flex; align-items: center; gap: 6px; font-size: 12px; margin: 0 16px 12px; color: #859188;}
-.popup-attach input {accent-color: #507a64;}
 dialog {border-radius: 18px; border-color: #e4eae7; box-shadow: 0 18px 70px #203e3826;}
 dialog::backdrop {background: #233f3933; backdrop-filter: blur(2px);}
 .dialog-header h2 {font-size: 20px; font-weight: 600;}
@@ -116,7 +114,6 @@ dialog::backdrop {background: #233f3933; backdrop-filter: blur(2px);}
 /* Shared text surfaces and course context editor. */
 .source-highlight {animation: source-highlight 1.8s ease-out;}
 @keyframes source-highlight {0%, 40% {background: #e4eee7;} 100% {background: transparent;}}
-.overview-entry {margin-left: auto; flex-shrink: 0; font-size: 12px; color: #648276;}
 .overview-dialog {width: min(600px, calc(100vw - 32px)); max-height: calc(100dvh - 48px); overflow-y: auto; box-sizing: border-box;}
 .overview-dialog .field {display: flex; flex-direction: column; gap: 7px; margin: 16px 0 8px;}
 .overview-dialog input, .overview-dialog textarea {width: 100%; box-sizing: border-box; font: inherit; font-size: 13px; line-height: 1.7;}
