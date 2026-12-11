@@ -3,14 +3,17 @@
 .folder-list {max-height: 45dvh; overflow: auto; margin: 10px 0;}
 .folder-file {display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 8px; align-items: baseline; padding: 7px 2px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere;}
 .folder-list p, .folder-file span {overflow-wrap: anywhere;}
-.panel-heading, .reader-header {height: 50px; border-color: var(--line);}
+.panel-heading, .reader-header {height: var(--workspace-heading-height); border-color: var(--line);}
 .tab {font-size: 13px; color: #85908d;}
 .tab.active {color: #344b42; border-bottom-color: #79958a;}
 .local-label {font-size: 11px;}
 .messages {padding: 26px 22px;}
-.role {font-size: 12px; color: #8a9591;}
 .message-body, .note-body {font-size: 14px; line-height: 1.85;}
-.message.user .message-body {background: #f1f5f3; border-radius: 14px; padding: 13px 15px;}
+.message.user {display: flex; flex-direction: column; align-items: flex-end;
+  width: fit-content; max-width: 88%; margin-inline-start: auto;}
+.message.user .message-actions {max-width: 100%; justify-content: flex-end;}
+.message.user .message-actions:empty {display: none;}
+.message.user .message-body {max-width: 100%; background: #f1f5f3; border-radius: 14px; padding: 13px 15px;}
 .source-button {font-size: 12px; color: #75877e; padding: 5px 0;}
 .message-actions .quiet {font-size: 12px;}
 .composer {margin: 0 18px 18px; padding: 10px 14px; background: #f8faf9; border: 1px solid #e3eae6; border-radius: 16px;
@@ -90,11 +93,23 @@ dialog::backdrop {background: #233f3933; backdrop-filter: blur(2px);}
 .settings-panel > label {display: block; margin: 20px 0;}
 .settings-panel > button {margin-right: 8px; margin-bottom: 8px;}
 .settings-tabs {display: flex; gap: 8px; border-bottom: 1px solid var(--line); margin: 24px 0; max-width: 760px;}
-.settings-tabs a {display: block; padding: 10px 14px; color: var(--muted); text-decoration: none; border-bottom: 2px solid transparent; border-radius: 8px 8px 0 0;}
+.settings-tabs a {display: block; padding: 10px 14px; color: var(--muted); text-decoration: none; border-bottom: 2px solid transparent; border-radius: 8px 8px 0 0;
+  transition: color 160ms ease, border-color 160ms ease, background-color 160ms ease;}
 .settings-tabs a:hover {background: #f0f5f3;}
 .settings-tabs a[aria-selected="true"] {color: var(--accent); border-bottom-color: var(--accent); font-weight: 600;}
 .settings-tabs a:focus-visible {outline: 2px solid #789b91; outline-offset: 2px;}
 .settings-panel {max-width: 760px;}
+@media (prefers-reduced-motion: no-preference) {
+  :is(.settings-panel, .composer-plan-panel)[data-tab-motion]:not([hidden]) {
+    animation: tab-panel-enter var(--motion) var(--ease) both;
+  }
+  [data-tab-motion="forward"] {--tab-offset: 8px;}
+  [data-tab-motion="back"] {--tab-offset: -8px;}
+  @keyframes tab-panel-enter {
+    from {opacity: .25; transform: translateX(var(--tab-offset));}
+    to {opacity: 1; transform: none;}
+  }
+}
 .settings-panel > p {font-size: 13px;}
 #settings-home {margin: 12px 0 0;}
 .agent-key-form {max-width: 600px; margin: 24px 0; padding: 22px; border: 1px solid var(--line); border-radius: 14px; background: #fafcfb;}

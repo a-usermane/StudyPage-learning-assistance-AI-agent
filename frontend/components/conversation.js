@@ -1,6 +1,7 @@
 import {$, node, notify, locationLabel} from '../shared/dom.js';
 import {api, coursePath} from '../services/client.js';
 import {registerTextBody} from '../services/text-sources.js';
+import {renderMarkdown} from '../shared/markdown.js';
 
 export class Conversation {
   constructor(onSource) {
@@ -42,9 +43,12 @@ export class Conversation {
     for (const message of messages) {
       const article = node('article', 'message ' + message.role);
       article.dataset.messageId = message.id;
-      article.append(node('div', 'role', message.role === 'user' ? '你' : '课程书桌'));
       if (message.role === 'assistant' && message.mode === 'demo') article.append(node('span', 'demo-badge', '演示模式，未连接 AI'));
-      article.append(registerTextBody(node('div', 'message-body', message.content), 'message', message.id, id, 'content'));
+      const body = node('div', 'message-body');
+      let projectRange = null;
+      if (message.role === 'assistant') projectRange = renderMarkdown(body, message.content);
+      else body.textContent = message.content;
+      article.append(registerTextBody(body, 'message', message.id, id, 'content', projectRange));
       const actions = node('div', 'message-actions');
       const citations = message.citations?.length ? message.citations : (message.source || message.document_id || message.name !== '课程问答' ? [message] : []);
       if (message.source?.kind === 'note' && !citations.some(citation => (citation.source || citation).kind === 'note')) {

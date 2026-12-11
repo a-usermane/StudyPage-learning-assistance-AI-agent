@@ -1,4 +1,4 @@
-import {$} from '../shared/dom.js';
+import {$, setTabSelection} from '../shared/dom.js';
 
 export class ComposerPlanMenu {
   constructor(onOpen) {
@@ -41,6 +41,7 @@ export class ComposerPlanMenu {
   }
 
   close() {
+    this.resizeAnimation?.cancel();
     this.panel.hidden = true;
     this.toggle.setAttribute('aria-expanded', 'false');
   }
@@ -51,12 +52,25 @@ export class ComposerPlanMenu {
   }
 
   select(index) {
+    const previous = this.tabs.findIndex(tab => tab.getAttribute('aria-selected') === 'true');
+    if (!this.panel.hidden && index === previous) return;
+    const animate = previous >= 0 && index !== previous && !this.panel.hidden &&
+      !matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const before = animate ? this.panel.getBoundingClientRect().height : 0;
+    this.resizeAnimation?.cancel();
+    const direction = animate ? (index > previous ? 'forward' : 'back') : '';
     this.tabs.forEach((tab, i) => {
-      const active = i === index;
-      tab.setAttribute('aria-selected', String(active));
-      tab.tabIndex = active ? 0 : -1;
-      $(tab.getAttribute('aria-controls')).hidden = !active;
+      setTabSelection(tab, $(tab.getAttribute('aria-controls')), i === index, direction);
     });
+    if (animate) {
+      const after = this.panel.getBoundingClientRect().height;
+      if (Math.abs(before - after) > 1) {
+        this.resizeAnimation = this.panel.animate(
+          [{height: before + 'px'}, {height: after + 'px'}],
+          {duration: 200, easing: 'cubic-bezier(.2,.7,.2,1)'}
+        );
+      }
+    }
   }
 
   onTabKey(event) {

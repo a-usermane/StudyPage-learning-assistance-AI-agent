@@ -2,6 +2,32 @@ import {$, node, notify} from '../shared/dom.js';
 import {state, remember} from '../state/store.js';
 import {installNavigationIcons} from '../shared/icons.js';
 
+function installTitleMotion(button, title) {
+  let hovered = false;
+  const update = () => {
+    if (!hovered && !button.matches(':focus-visible')) {
+      title.classList.remove('is-scrolling');
+      return;
+    }
+    if (title.classList.contains('is-scrolling')) return;
+    const overflow = title.scrollWidth - title.clientWidth;
+    if (overflow <= 1) return;
+    title.style.setProperty('--title-offset', -overflow + 'px');
+    title.style.setProperty('--title-duration', (900 + overflow * 19) + 'ms');
+    title.classList.add('is-scrolling');
+  };
+  button.addEventListener('pointerenter', event => {
+    if (event.pointerType !== 'mouse') return;
+    hovered = true;
+    update();
+  });
+  button.addEventListener('pointerleave', () => { hovered = false; update(); });
+  button.addEventListener('focus', update);
+  button.addEventListener('blur', () => {
+    if (!hovered) title.classList.remove('is-scrolling');
+  });
+}
+
 export class Shell {
   constructor(commands) {
     this.commands = commands;
@@ -139,7 +165,10 @@ export class Shell {
     if (!state.courses.length) list.append(node('p', 'empty-state', '尚无课程'));
     for (const course of state.courses) {
       const button = node('button', 'course-item' + (course.id === activeId ? ' active' : ''));
-      button.append(node('strong', '', course.name), node('small', '', `${course.document_count} 份资料`));
+      const title = node('strong', 'course-item-title');
+      title.append(node('span', '', course.name));
+      installTitleMotion(button, title);
+      button.append(title, node('small', '', `${course.document_count} 份资料`));
       button.onclick = () => { this.endMenuPreview(); openCourse(course.id); };
       list.append(button);
     }

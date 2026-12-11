@@ -86,7 +86,10 @@
   padding: 7px 9px;
   border-bottom: 1px solid var(--line, #ddd);
 }
-.composer-plan-tabs button { border: 0; padding: 6px 11px; border-radius: 8px; color: #56615d; }
+.composer-plan-tabs button {
+  border: 0; padding: 6px 11px; border-radius: 8px; color: #56615d;
+  transition: color 160ms ease, background-color 160ms ease;
+}
 .composer-plan-tabs [aria-selected="true"] { background: #edf2ef; color: #232b28; font-weight: 600; }
 .composer-plan-panel { min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 4px 10px; }
 .composer-plan-panel > p, #composer-plan-tasks > p { padding: 0 3px; margin: 6px 0; }

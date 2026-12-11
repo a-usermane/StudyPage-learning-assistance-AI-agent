@@ -1,4 +1,5 @@
-.topbar {height: var(--topbar-height); border: 0; background: var(--chrome); padding: 0 12px 0 48px; gap: 14px;}
+.topbar {height: var(--topbar-height); border: 0; background: var(--chrome); padding: 0 12px 0 6px; gap: 8px;}
+.topbar .icon-button {flex-shrink: 0; width: 34px; height: 30px;}
 .top-title {font-size: 12px; color: #718082;}
 .menu summary {font-size: 13px; color: #657476; padding: 5px 10px; border-radius: 7px;}
 .menu[open] summary, .menu summary:hover {background: #e0e9ea;}
@@ -9,12 +10,11 @@
 .icon-button {width: 34px; height: 34px; color: #819092; border-radius: 11px; display: grid; place-items: center;}
 .icon-button:hover {background: #e2ecec;}
 .icon-button.active {background: #dde9e9; color: #2b3838;}
-.content-frame {flex: 1; min-width: 0; min-height: 0; display: flex; position: relative; background: white;
-  border: 1px solid #e2ebed; border-radius: var(--radius-panel); overflow: hidden; box-shadow: 0 2px 10px #324b4e04;}
+.content-frame {flex: 1; min-width: 0; min-height: 0; display: flex; position: relative; overflow: hidden;}
 .course-menu-slot {width: var(--course-width); flex: 0 0 auto; overflow: hidden;
   transition: width var(--motion) var(--ease); min-height: 0;}
 .content-frame.menu-collapsed .course-menu-slot {width: 0;}
-.course-menu {height: 100%; width: var(--course-width); border-right: 1px solid var(--line); background: #f7fafb;
+.course-menu {height: 100%; width: var(--course-width); border: 0; background: var(--chrome);
   transition: opacity 150ms ease, transform var(--motion) var(--ease);}
 .content-frame.menu-collapsed .course-menu {opacity: 0; transform: translateX(-10px); pointer-events: none;}
 #course-overview-open {position: relative;}
@@ -24,24 +24,36 @@
   .content-frame.menu-collapsed.menu-preview .course-menu-slot {position: absolute; top: 0; bottom: 0;
     left: 0; z-index: 30; width: var(--course-width); border-radius: var(--radius-panel);
     box-shadow: 8px 0 24px #253f3c28; transition: none;}
-  .content-frame.menu-collapsed.menu-preview .course-menu {opacity: 1; transform: none; pointer-events: auto;
+  .content-frame.menu-collapsed.menu-preview .course-menu {background: var(--surface); opacity: 1; transform: none; pointer-events: auto;
     animation: course-menu-preview var(--motion) var(--ease) both;}
   @keyframes course-menu-preview {from {opacity: 0; transform: translateX(-8px);}}
 }
 @media (prefers-reduced-motion: reduce) {
   .content-frame.menu-collapsed.menu-preview .course-menu {animation: none;}
 }
-.course-menu-header {font-size: 13px; padding: 18px 16px 10px; color: #758385;}
+.course-menu-header {height: var(--workspace-heading-height); flex-shrink: 0; font-size: 13px; padding: 0 16px; color: #758385;}
 .new-course {background: transparent; margin: 0 9px 12px; padding: 11px 12px; font-size: 14px;}
 .course-list {padding: 0 9px;}
 .course-item {padding: 12px; border-radius: 11px; margin-bottom: 5px;}
 .course-item.active {background: #e9efef;}
 .course-item strong {font-size: 14px; font-weight: 500;}
+@media (prefers-reduced-motion: no-preference) {
+  .course-item-title.is-scrolling {text-overflow: clip;}
+  .course-item-title.is-scrolling > span {
+    display: inline-block;
+    animation: course-title-scroll var(--title-duration) var(--ease) 240ms infinite alternate;
+  }
+  @keyframes course-title-scroll {
+    0%, 10% {transform: translateX(0);}
+    90%, 100% {transform: translateX(var(--title-offset));}
+  }
+}
 .course-item small {font-size: 12px; color: #8a9597;}
 .menu-footer {font-size: 11px; padding: 14px; border: 0;}
-.main-content {background: var(--surface); overflow: hidden;}
+.main-content {background: var(--surface); border: 1px solid #e2ebed; border-radius: var(--radius-panel);
+  overflow: hidden; box-shadow: 0 2px 10px #324b4e04;}
 .settings-page {height: 100%; max-width: none; overflow-y: auto; overscroll-behavior-y: contain; scrollbar-gutter: stable;}
-.conversation-title {height: 50px; padding: 0 20px; display: flex; align-items: center; gap: 11px; border-bottom: 1px solid var(--line); flex-shrink: 0;}
+.conversation-title {height: var(--workspace-heading-height); padding: 0 20px; display: flex; align-items: center; gap: 11px; border-bottom: 1px solid var(--line); flex-shrink: 0;}
 .conversation-title h1 {font-size: 14px; font-weight: 600; margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;}
 .conversation-title svg {width: 19px; height: 19px; flex-shrink: 0; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linejoin: round;}
 .home-center h1 {font-weight: 600; letter-spacing: -.5px;}
@@ -51,9 +63,9 @@
 .drawer-backdrop {opacity: 0; transition: opacity var(--motion) ease;}
 @media (max-width:1100px) {.course-menu {width: var(--course-width);}}
 @media (max-width:800px) {
-  .topbar {padding-left: 10px;}
+  .topbar {gap: 4px;}
   .app-shell {padding: 0 5px 5px 0;}
-  .content-frame {border-radius: 13px;}
+  .main-content {border-radius: 13px;}
   .course-menu-slot {position: absolute; z-index: 30; left: 0; top: 0; bottom: 0; width: var(--course-width); transition: transform var(--motion) var(--ease); box-shadow: 12px 0 25px #2f45441a;}
   .content-frame.menu-collapsed .course-menu-slot {width: var(--course-width); transform: translateX(-100%); pointer-events: none;}
   .course-menu {position: static; width: var(--course-width); box-shadow: none;}

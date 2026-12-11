@@ -90,8 +90,11 @@ const path = require('node:path');
     await page.check('#translation-toggle');
     async function select(selector,text,keyboard=false){
       await page.evaluate(({selector,text,keyboard})=>{
-        const el=document.querySelector(selector);const node=el.firstChild;
-        const start=node.textContent.indexOf(text);if(start<0)throw new Error('selection missing: '+text);
+        const el=document.querySelector(selector);
+        const walker=document.createTreeWalker(el,NodeFilter.SHOW_TEXT);
+        let node, start=-1;
+        while ((node=walker.nextNode())) if ((start=node.textContent.indexOf(text)) >= 0) break;
+        if(start<0)throw new Error('selection missing: '+text);
         const range=document.createRange();range.setStart(node,start);range.setEnd(node,start+text.length);
         getSelection().removeAllRanges();getSelection().addRange(range);
         el.dispatchEvent(keyboard?new KeyboardEvent('keyup',{bubbles:true,key:'ArrowRight',shiftKey:true}):new PointerEvent('pointerup',{bubbles:true}));

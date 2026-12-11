@@ -2,7 +2,7 @@
   --ink: #303638; --muted: #7b8587; --line: #e8edef; --paper: #f7f9f9;
   --chrome: #eef5f6; --surface: #ffffff; --accent: #416e63;
   --radius-panel: 16px; --radius-control: 10px; --sidebar-width: 46px;
-  --topbar-height: 38px; --course-width: 230px; --motion: 200ms;
+  --topbar-height: 38px; --workspace-heading-height: 50px; --course-width: 230px; --motion: 200ms;
   --ease: cubic-bezier(.2,.7,.2,1);
   font-family: "Segoe UI Variable", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
   font-size: 14px;

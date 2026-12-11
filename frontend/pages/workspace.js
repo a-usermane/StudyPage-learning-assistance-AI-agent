@@ -9,6 +9,7 @@ import {CourseOverview} from '../components/course-overview.js';
 import {StudyPlan} from '../components/study-plan.js';
 import {folderRequest, folderStatus} from '../components/folder-course.js';
 import {AgentRunController} from '../services/agent-run.js';
+import {renderMarkdown} from '../shared/markdown.js';
 
 export class Workspace {
   constructor(onCoursesChanged) {
@@ -199,17 +200,32 @@ export class Workspace {
     const courseId = state.course.id;
     const location = selection !== undefined ? selection : (state.document && state.reader?.ready ? {...state.reader.getVisibleLocation(), document_id: state.document.id, revision: state.document.revision, selected_text: ''} : null);
     const input = $('question').value;
+    const prompt = node('article', 'message user');
+    prompt.append(node('div', 'message-body', question || (action === 'summary' ? '总结当前页' : '课程问题')));
     const article = node('article', 'message assistant');
     const progress = node('div', 'muted', '正在生成…'), body = node('div', 'message-body', '');
-    article.append(node('div', 'role', question || (action === 'summary' ? '总结当前页' : '课程问题')), progress, body);
-    $('messages').append(article);
+    article.append(progress, body);
+    const messages = $('messages');
+    messages.append(prompt, article);
+    messages.scrollTop = messages.scrollHeight;
+    let replyText = '', renderTimer;
+    const paintReply = () => {
+      clearTimeout(renderTimer);
+      renderTimer = undefined;
+      if (!body.isConnected) return;
+      renderMarkdown(body, replyText);
+      messages.scrollTop = messages.scrollHeight;
+    };
     const run = this.chatRun.start(courseId, location, {action, question, persist: true, mode: state.agentMode, offline_snapshot: state.offlineSnapshot,
       ...(studyTaskId ? {study_task_id: studyTaskId} : {})}, event => {
-      if (event.type === 'delta') body.textContent += event.data.text;
+      if (event.type === 'delta') {
+        replyText += event.data.text;
+        renderTimer ??= setTimeout(paintReply, 80);
+      }
       if (event.type === 'tool') progress.textContent = '正在调用：' + event.data.name;
       if (event.type === 'start' && studyTaskId) this.studyPlan.refresh();
       if (event.type === 'start') progress.textContent = event.data.material_notice || (event.data.mode === 'demo' ? '演示模式，未连接 AI' : '正在生成…');
-      $('messages').scrollTop = $('messages').scrollHeight;
+      messages.scrollTop = messages.scrollHeight;
     });
     this.controls();
     try {
@@ -220,15 +236,23 @@ export class Workspace {
       }
     } catch (error) {
       if (!run.owns()) return;
+      paintReply();
       if (error.name === 'AbortError') { progress.textContent = '生成已停止，未保存未完成回复。'; }
       else {
         progress.textContent = error.message; notify(error.message, true);
         const retry = node('button', 'quiet', '重试');
-        retry.onclick = () => { article.remove(); this.send(action, question, location, studyTaskId); };
+        retry.onclick = () => {
+          if (this.chatRun.busy) return;
+          prompt.remove(); article.remove();
+          this.send(action, question, location, studyTaskId);
+        };
         article.append(retry);
       }
     }
-    finally { if (this.chatRun.finish(run)) this.controls(); }
+    finally {
+      clearTimeout(renderTimer);
+      if (this.chatRun.finish(run)) this.controls();
+    }
   }
   async deleteDocument() {
     const doc = state.document;

@@ -5,6 +5,13 @@ export function node(tag, className = '', text = '') {
   element.textContent = text;
   return element;
 }
+export function setTabSelection(tab, panel, selected, direction = '') {
+  if (selected && direction) panel.dataset.tabMotion = direction;
+  else delete panel.dataset.tabMotion;
+  panel.hidden = !selected;
+  tab.setAttribute('aria-selected', String(selected));
+  tab.tabIndex = selected ? 0 : -1;
+}
 let toastTimer;
 export function notify(message, error = false) {
   const toast = $('toast');

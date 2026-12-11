@@ -1,0 +1,23 @@
+.markdown-body {white-space: normal;}
+.markdown-body > :first-child {margin-top: 0;}
+.markdown-body > :last-child {margin-bottom: 0;}
+.markdown-body :is(p, ul, ol, pre, blockquote, .markdown-table) {margin: 0 0 .7em;}
+.markdown-body :is(h1, h2, h3, h4, h5, h6) {margin: .9em 0 .35em; font-weight: 650; line-height: 1.4;}
+.markdown-body h1 {font-size: 1.35em;}
+.markdown-body h2 {font-size: 1.2em;}
+.markdown-body h3 {font-size: 1.1em;}
+.markdown-body :is(h4, h5, h6) {font-size: 1em;}
+.markdown-body :is(ol, ul) {padding-inline-start: 1.6em;}
+.markdown-body li > :last-child {margin-bottom: 0;}
+.markdown-body li + li {margin-top: .25em;}
+.markdown-body blockquote {padding-inline-start: .9em; border-inline-start: 3px solid var(--line); color: #58666a;}
+.markdown-body blockquote > :last-child {margin-bottom: 0;}
+.markdown-body hr {border: 0; border-top: 1px solid var(--line); margin: .8em 0;}
+.markdown-body a {color: var(--accent); text-underline-offset: .15em;}
+.markdown-body code {font: .92em/1.6 Consolas, "Courier New", monospace;}
+.markdown-body :not(pre) > code {background: #f0f4f3; padding: .1em .3em; border-radius: 4px;}
+.markdown-body pre {background: #f4f7f7; border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; overflow: auto; white-space: pre;}
+.markdown-body .markdown-table {overflow-x: auto;}
+.markdown-body table {border-collapse: collapse;}
+.markdown-body :is(th, td) {border: 1px solid var(--line); padding: .3em .65em; text-align: start;}
+.markdown-body th {background: #f4f7f7; font-weight: 650;}

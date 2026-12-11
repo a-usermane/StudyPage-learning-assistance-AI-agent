@@ -1,4 +1,4 @@
-import {$} from '../shared/dom.js';
+import {$, setTabSelection} from '../shared/dom.js';
 
 const sections = ['general', 'prompts'];
 
@@ -17,13 +17,13 @@ export function installSettingsNavigation() {
 
 export function showSettings(name = 'general') {
   const page = $('settings-page');
-  if (page.dataset.section !== name) page.scrollTop = 0;
+  const previous = page.dataset.section;
+  if (previous === name) return;
+  page.scrollTop = 0;
   page.dataset.section = name;
+  const previousIndex = sections.indexOf(previous);
+  const direction = previousIndex < 0 ? '' : sections.indexOf(name) > previousIndex ? 'forward' : 'back';
   for (const section of sections) {
-    const selected = section === name;
-    $('settings-' + section).hidden = !selected;
-    const tab = $('settings-tab-' + section);
-    tab.setAttribute('aria-selected', String(selected));
-    tab.tabIndex = selected ? 0 : -1;
+    setTabSelection($('settings-tab-' + section), $('settings-' + section), section === name, direction);
   }
 }

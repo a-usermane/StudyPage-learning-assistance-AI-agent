@@ -1,4 +1,5 @@
 """Isolated UI fixture. Deterministic model only; never use for normal start."""
+import asyncio
 from contextlib import asynccontextmanager
 from dataclasses import replace
 import io
@@ -8,7 +9,39 @@ import sys
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from backend.app import create_app
 from backend.config import ROOT
-from test_agent import TestGateway
+from test_agent import TestGateway, TestModel
+
+
+class MarkdownTestModel(TestModel):
+    def answer(self, messages):
+        reply = super().answer(messages)
+        latest = next((m for m in reversed(messages) if m.type == 'human'), None)
+        if not latest or 'markdown-ui-test' not in str(latest.content) or not reply.content:
+            return reply
+        reply.content = (
+            '### Markdown summary\n\n'
+            '- **Topic**: 📘 **Gradient descent** reduces loss.\n'
+            '- Concepts:\n  1. Direction\n  2. Step size\n\n'
+            '| Term | Definition |\n| --- | --- |\n| rate | step size |\n\n'
+            '```python\nrate = 0.1\n```\n\n'
+            '[Documentation](https://example.com) [Unsafe](javascript:alert%281%29)\n\n'
+            '<img src="https://example.com/raw.png" onerror="window.__markdownExecuted = true">\n\n'
+            '![Image description](https://example.com/md.png)\n\n'
+            + reply.content
+        )
+        return reply
+
+    async def _astream(self, messages, **kwargs):
+        async for part in super()._astream(messages, **kwargs):
+            yield part
+            if part.message.content.startswith('### Mark'):
+                await asyncio.sleep(0.35)
+
+
+class BrowserGateway(TestGateway):
+    def create(self, config):
+        return MarkdownTestModel(slow=self.slow)
+
 
 folder_fixture = os.environ.get('STUDY_TEST_PICK_FOLDER')
 if folder_fixture:
@@ -29,7 +62,7 @@ original = application.router.lifespan_context
 @asynccontextmanager
 async def fixture(app):
     async with original(app):
-        app.state.learning.runner.gateway = TestGateway()
+        app.state.learning.runner.gateway = BrowserGateway()
         class OverviewFixture:
             async def generate(self,snapshot,course_id,name,supplement,pages,manifest,progress):
                 progress('测试模型正在读取全部资料',1)

@@ -14,9 +14,16 @@ export function operationPayload(value) {
 export function sourceKey(value) {
   return JSON.stringify([value.course_id, sourceReference(value), value.selected_text]);
 }
-export function registerTextBody(element, kind, id, courseId, field = 'body') {
+const rangeProjectors = new WeakMap();
+export function registerTextBody(element, kind, id, courseId, field = 'body', projectRange = null) {
   Object.assign(element.dataset, {textSource: kind, sourceId: id, courseId, textField: field});
+  if (projectRange) rangeProjectors.set(element, projectRange);
   return element;
+}
+function plainRange(root, range) {
+  // Count Unicode code points, matching Python, including emoji before the selection.
+  const prefix = range.cloneRange(); prefix.selectNodeContents(root); prefix.setEnd(range.startContainer, range.startOffset);
+  return {start: [...prefix.toString()].length, text: range.toString()};
 }
 const bodyRoot = node => (node?.nodeType === 1 ? node : node?.parentElement)?.closest('[data-text-source]');
 export class TextSourceRegistry {
@@ -40,10 +47,10 @@ export function bodyAdapter(kind) {
     capture(selection, range, courseId) {
       const root = bodyRoot(range.startContainer);
       if (root !== bodyRoot(range.endContainer) || root.dataset.courseId !== courseId) return null;
-      // Count Unicode code points, matching Python, including emoji before the selection.
-      const prefix = range.cloneRange(); prefix.selectNodeContents(root); prefix.setEnd(range.startContainer, range.startOffset);
-      const start = [...prefix.toString()].length, text = range.toString();
-      if (!text.trim()) return null;
+      const projector = rangeProjectors.get(root);
+      const quote = projector ? projector(range) : plainRange(root, range);
+      if (!quote?.text.trim()) return null;
+      const {start, text} = quote;
       const rect = range.getBoundingClientRect();
       return {kind, id: root.dataset.sourceId, text_field: root.dataset.textField,
         start, end: start + [...text].length, selected_text: text,
