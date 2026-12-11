@@ -1,6 +1,6 @@
 """HTTP transport and serialization only; all use cases delegate to the service."""
 from fastapi import APIRouter, File, Form, Request, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from starlette.concurrency import run_in_threadpool
 from backend.config import ROOT
 from backend.domain.models import StudyError
@@ -47,12 +47,31 @@ async def upload(course_id: str, request: Request, file: UploadFile = File(...),
         await file.close()
 
 @router.get("/documents/{document_id}/pages/{number}")
-def page(document_id: str, number: int, request: Request):
-    return library(request).read_page(document_id, number)
+def page(document_id: str, number: int, request: Request, revision: str | None = None, offline: bool = False):
+    service = library(request)
+    doc = service.repository.document(document_id)
+    if doc.get('storage') == 'folder':
+        folders = request.app.state.folders
+        with folders.hold(doc['course_id']):
+            doc = service.repository.document(document_id)
+            folders.read_document(doc['course_id'], doc, revision, offline=offline)
+            return service.read_page(document_id, number, verified=True)
+    return service.read_page(document_id, number)
 
 @router.get("/documents/{document_id}/original")
-def original(document_id: str, request: Request):
-    doc, path = library(request).original(document_id)
+def original(document_id: str, request: Request, revision: str | None = None):
+    service = library(request)
+    doc = service.repository.document(document_id)
+    if doc.get('storage') == 'folder':
+        folders = request.app.state.folders
+        with folders.hold(doc['course_id']):
+            doc = service.repository.document(document_id)
+            raw = folders.read_document(doc['course_id'], doc, revision, original=True)
+        # Stream only the verified byte snapshot, never reopen the path through FileResponse.
+        media = 'application/pdf' if doc['extension'] == '.pdf' else 'application/octet-stream'
+        return Response(raw, media_type=media, headers={'Cache-Control': 'no-store',
+                         'Content-Disposition': 'inline' if media == 'application/pdf' else 'attachment'})
+    doc, path = service.original(document_id)
     pdf = doc["extension"] == ".pdf"
     return FileResponse(path, media_type="application/pdf" if pdf else "application/octet-stream",
                         filename=doc["name"], content_disposition_type="inline" if pdf else "attachment")

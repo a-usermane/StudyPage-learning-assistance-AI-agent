@@ -19,7 +19,8 @@ export class Conversation {
     const button = node('button', 'source-button', generic ? '↗ ' + (source.name || '对话消息')
       : source.document_id ? `↗ ${source.name} · ${locationLabel(source)}` : `${source.name || '来源快照'} · 原资料已删除`);
     if (source.document_id && source.line_start) button.textContent = '↗ ' + source.name + ' · 第 ' + source.line_start + '–' + source.line_end + ' 行';
-    button.disabled = !generic && !source.document_id;
+    if (source.source_state) button.textContent = source.name + ' · ' + ({old: '引用来自旧版', hidden: '已从课程隐藏', missing: '原文件缺失', failed: '原文件不可用'}[source.source_state] || '原文件不可用');
+    button.disabled = !generic && (!source.document_id || Boolean(source.source_state));
     button.onclick = () => this.onSource(source).catch(error => notify(error.message, true));
     return button;
   }

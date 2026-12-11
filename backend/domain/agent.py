@@ -1,6 +1,6 @@
 """Framework-neutral learning runtime contracts."""
 from dataclasses import dataclass, field
-from typing import AsyncIterator, Protocol, TypedDict
+from typing import AsyncIterator, NotRequired, Protocol, TypedDict
 
 from .models import Message
 from .text_operations import SourceSnapshot
@@ -13,6 +13,7 @@ class Citation(TypedDict):
     page_end: int
     line_start: int | None
     line_end: int | None
+    revision: NotRequired[str]
 
 class SearchChunk(Citation):
     course_id: str
@@ -38,6 +39,7 @@ class AgentRequest:
     mode: str | None = None
     source: dict | None = None
     study_task_id: str | None = None
+    offline_snapshot: bool = False
 
 @dataclass(frozen=True)
 class RunEvent:
@@ -100,6 +102,7 @@ class RunContext:
     prompt: str = ""
     model_input: LearningInput | None = None
     session: "SessionState" = field(default_factory=lambda: SessionState())
+    material_notice: str = ""
 
 
 @dataclass(frozen=True)
@@ -143,7 +146,7 @@ class ModelGateway(Protocol):
     def create(self, model: dict): ...
 
 class Retriever(Protocol):
-    def search(self, course_id: str, query: str, document_id: str | None = None, limit: int = 6) -> list[dict]: ...
+    def search(self, course_id: str, query: str, document_id: str | None = None, limit: int = 6, *, allowed: set[str] | None = None) -> list[dict]: ...
     def read(self, course_id: str, document_id: str, start: int, end: int) -> list[dict]: ...
     def validate(self, course_id: str, chunk_id: str) -> SearchChunk | None: ...
 

@@ -1,9 +1,10 @@
 // Adapters own selection capture; actions consume immutable, reader-independent sources.
 export function sourceReference(value) {
-  if (!value.kind) return {kind: 'document', id: value.document_id, page_start: value.page_start, page_end: value.page_end};
+  if (!value.kind) return {kind: 'document', id: value.document_id, page_start: value.page_start, page_end: value.page_end, ...(value.revision ? {revision: value.revision} : {})};
   const ref = {kind: value.kind, id: value.id};
   if (ref.kind === 'document') Object.assign(ref, {page_start: value.page_start, page_end: value.page_end});
-  else Object.assign(ref, {start: value.start, end: value.end, text_field: value.text_field});
+  if (value.revision && ref.kind === 'document') ref.revision = value.revision;
+  if (ref.kind !== 'document') Object.assign(ref, {start: value.start, end: value.end, text_field: value.text_field});
   return ref;
 }
 export function operationPayload(value) {
@@ -59,7 +60,7 @@ export function readerAdapter(getReader) {
     },
     capture() {
       const source = getReader()?.getSelectionContext();
-      return source ? {...source, kind: 'document', id: source.document_id, name: getReader().document.name} : null;
+      return source ? {...source, kind: 'document', id: source.document_id, name: getReader().document.name, revision: getReader().document.revision} : null;
     }
   };
 }

@@ -176,7 +176,8 @@ export class StudyPlan {
       const document = state.documents.find(doc => doc.id === source.document_id);
       const position = document?.extension === '.pptx' ? '幻灯片 ' + source.page_start : locationLabel(source);
       const label = source.name + ' · ' + position;
-      if (document) container.append(button(label, () => { this.dialog.close(); this.navigate(source); }));
+      if (document?.revision && document.revision !== source.revision) container.append(node('span', 'muted', label + '（引用来自旧版）'));
+      else if (document) container.append(button(label, () => { this.dialog.close(); this.navigate(source); }));
       else container.append(node('span', 'muted', label + '（原资料已删除）'));
     }
     return container;

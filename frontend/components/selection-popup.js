@@ -1,4 +1,5 @@
 import {$, positionFloating} from '../shared/dom.js';
+import {state} from '../state/store.js';
 import {FoldedInput} from './input.js';
 import {selectionActions} from './selection-state.js';
 const titles = {translate: '翻译', explain: '解释', ask: '提问'};
@@ -64,6 +65,8 @@ export class SelectionPopup {
       : current.error || displayContent(result?.content) || '点击下方输入框，提出关于这段内容的问题。';
     $('popup-answer').classList.toggle('is-hint', !result && !current.error);
     $('popup-answer').setAttribute('aria-busy', String(current.status === 'loading'));
+    $('popup-material-notice').textContent = result?.material_notice || (source.revision && state.offlineSnapshot ? '使用上次同步的资料快照' : '');
+    $('popup-material-notice').hidden = !$('popup-material-notice').textContent;
     $('popup-demo').hidden = (current.status === 'loading' ? current.mode : result?.mode) !== 'demo';
     $('popup-retry').hidden = current.status !== 'error';
     $('popup-stop').hidden = current.status !== 'loading';

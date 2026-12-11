@@ -119,7 +119,7 @@ class TextSourceTests(unittest.TestCase):
         migrate_agent_schema(dbpath,folder)
         initialize(folder);initialize(folder)
         with connection(dbpath) as db:
-            self.assertEqual(db.execute('PRAGMA user_version').fetchone()[0],5)
+            self.assertEqual(db.execute('PRAGMA user_version').fetchone()[0],6)
             row=db.execute('SELECT * FROM messages').fetchone()
             self.assertEqual(row['id'],'m');self.assertEqual(json.loads(row['source_json'])['kind'],'document')
         self.assertTrue((folder/'backups/text-sources-v3/library.db').exists())

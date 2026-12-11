@@ -12,7 +12,7 @@ from backend.dp.indexing import index_document
 from backend.domain.text_operations import SourceText
 from backend.domain.models import StudyError, default_category, new_id, now
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 SCHEMA = """
 CREATE TABLE courses (
  id TEXT PRIMARY KEY, name TEXT NOT NULL, status TEXT NOT NULL CHECK(status IN ('pending','ready')), created_at TEXT NOT NULL);
@@ -74,7 +74,7 @@ def initialize(data_dir):
     fresh = not target.exists() and not (data_dir / 'library.db').exists() and not manifest_path.exists()
     if target.exists():
         with connection(target) as db:
-            if db.execute("PRAGMA user_version").fetchone()[0] not in {1, 2, 3, 4, SCHEMA_VERSION}:
+            if db.execute("PRAGMA user_version").fetchone()[0] not in {1, 2, 3, 4, 5, SCHEMA_VERSION}:
                 raise RuntimeError("数据库版本不兼容；请保留数据并检查程序版本。")
         if marker.exists() and manifest_path.exists():
             _archive_legacy(data_dir, backup)
@@ -95,6 +95,8 @@ def initialize(data_dir):
     migrate_agent_sessions(target, data_dir)
     from backend.dp.study_plan_storage import migrate_study_plans
     migrate_study_plans(target, data_dir, fresh)
+    from backend.dp.folder_storage import migrate_folders
+    migrate_folders(target, data_dir, fresh)
     with connection(target) as db:
         db.execute("PRAGMA journal_mode=WAL")
         db.execute("DELETE FROM courses WHERE status='pending' AND NOT EXISTS (SELECT 1 FROM documents WHERE course_id=courses.id)")
@@ -191,10 +193,17 @@ class SQLiteLibraryRepository:
             return dict(row)
 
     def course(self, course_id):
-        return self._one("courses", course_id, "课程")
+        value = self._one("courses", course_id, "课程")
+        with connection(self.path) as db:
+            value['storage'] = 'folder' if db.execute('SELECT 1 FROM course_folders WHERE course_id=?', (course_id,)).fetchone() else 'managed'
+        return value
 
     def document(self, document_id):
-        return self._one("documents", document_id, "资料")
+        with connection(self.path) as db:
+            row = db.execute('SELECT d.*, f.relative, f.state FROM documents d LEFT JOIN folder_documents f ON f.document_id=d.id WHERE d.id=?', (document_id,)).fetchone()
+            if row is None:
+                raise StudyError('资料不存在，可能已被删除。', 404)
+            return self._document_view(row)
 
     def message(self, identity):
         row = self._one('messages', identity, '消息')
@@ -232,7 +241,7 @@ class SQLiteLibraryRepository:
 
     def courses(self):
         with connection(self.path) as db:
-            return [dict(row) for row in db.execute("SELECT c.*, (SELECT COUNT(*) FROM documents d WHERE d.course_id=c.id) AS document_count FROM courses c WHERE status='ready' ORDER BY created_at DESC,rowid DESC")]
+            return [dict(row) for row in db.execute("SELECT c.*, (SELECT COUNT(*) FROM documents d LEFT JOIN folder_documents f ON f.document_id=d.id WHERE d.course_id=c.id AND (f.state IS NULL OR f.state='ready')) AS document_count FROM courses c WHERE status='ready' ORDER BY created_at DESC,rowid DESC")]
 
     def cancel_pending(self, course_id):
         with connection(self.path) as db:
@@ -241,10 +250,21 @@ class SQLiteLibraryRepository:
                 raise StudyError("课程已有资料，不能作为空课程取消。", 409)
             db.execute("DELETE FROM courses WHERE id=? AND status='pending'", (course_id,))
 
+    @staticmethod
+    def _document_view(row):
+        value = dict(row)
+        if value['relative'] is None:
+            value.pop('relative'); value.pop('state')
+        else:
+            value.update(storage='folder', revision=value['sha256'])
+        return value
+
     def documents(self, course_id):
         self.course(course_id)
         with connection(self.path) as db:
-            return [dict(row) for row in db.execute("SELECT * FROM documents WHERE course_id=? ORDER BY created_at,rowid", (course_id,))]
+            return [self._document_view(row) for row in db.execute("""SELECT d.*, f.relative, f.state FROM documents d
+                LEFT JOIN folder_documents f ON f.document_id=d.id WHERE d.course_id=?
+                AND (f.state IS NULL OR f.state='ready') ORDER BY d.created_at,d.rowid""", (course_id,))]
 
     def add_document(self, document, pages):
         with connection(self.path) as db:
@@ -272,9 +292,7 @@ class SQLiteLibraryRepository:
                 message["source"] = self._visible_source(db,json.loads(message.pop("source_json", "null")))
                 message["mode"] = metadata["mode"] if metadata else "demo"
                 message["citations"] = json.loads(metadata["citations"]) if metadata else []
-                for citation in message["citations"]:
-                    if not db.execute("SELECT 1 FROM documents WHERE id=?",(citation["document_id"],)).fetchone():
-                        citation["document_id"] = None
+                message['citations'] = [self._visible_source(db, citation) for citation in message['citations']]
             return messages
 
     @staticmethod
@@ -282,8 +300,14 @@ class SQLiteLibraryRepository:
         if source and source.get('citations'):
             source = {**source,'citations':[SQLiteLibraryRepository._visible_source(db,c) for c in source['citations']]}
         if source and source.get('document_id'):
-            if not db.execute('SELECT 1 FROM documents WHERE id=?',(source['document_id'],)).fetchone():
+            current = db.execute('SELECT d.sha256, f.state FROM documents d LEFT JOIN folder_documents f ON f.document_id=d.id WHERE d.id=?', (source['document_id'],)).fetchone()
+            if not current:
                 return {**source,'document_id':None,'deleted':True}
+            if current['state'] is not None:
+                if current['state'] != 'ready':
+                    return {**source, 'source_state': current['state']}
+                if current['sha256'] != source.get('revision'):
+                    return {**source, 'source_state': 'old'}
         return source
 
     def add_messages(self, messages):

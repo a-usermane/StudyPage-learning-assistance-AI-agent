@@ -31,7 +31,7 @@ export class Shell {
           const selection = commands.getSelection();
           if (selection) { await navigator.clipboard.writeText(selection); notify('已复制所选文字。'); }
         }
-        if (command === 'help') this.help('使用说明', '新建课程并导入资料；按用途切换文件。连续滚动阅读，选中文字后翻译、解释或提问。开启“划词翻译”后直接弹出翻译框。每门课程共享聊天记录，点击来源可返回对应页。');
+        if (command === 'help') this.help('使用说明', '打开课程文件夹后确认纳入的资料；新增或修改文件后，同步文件夹。按用途切换文件。连续滚动阅读，选中文字后翻译、解释或提问。开启“划词翻译”后直接弹出翻译框。每门课程共享聊天记录，点击来源可返回对应页。');
         if (command === 'demo') this.help('演示模式，未连接 AI', '内置词典仅展示已知术语的通用翻译和释义。未知内容不会生成假翻译，提问只展示问题和原文。当前页内容预览不是 AI 总结。资料和对话保存在本机，无需外部服务。');
       } catch (error) { notify(error.message, true); }
     };
@@ -148,6 +148,7 @@ export class Shell {
     const inCourse = !$('course-page').hidden && Boolean(state.course);
     for (const button of document.querySelectorAll('[data-command]')) {
       const command = button.dataset.command;
+      if (command === 'add') button.textContent = state.folder ? '同步文件夹' : '在此项目中添加资料';
       button.disabled = ['add', 'clear', 'swap', 'fit'].includes(command) && !inCourse
         || command === 'fit' && !state.reader?.ready
         || command === 'copy' && !this.commands.getSelection();

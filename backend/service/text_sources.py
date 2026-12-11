@@ -36,6 +36,8 @@ class SourceResolver:
             raise StudyError('新旧来源信息不一致。')
         if ref.kind == 'document':
             doc, loc = self.document_location(course_id,ref.id,ref.page_start,ref.page_end)
+            if doc.get('revision') and (doc['state'] != 'ready' or doc['revision'] != ref.revision):
+                raise StudyError('资料版本或状态已变化，请重新打开并选择来源。', 409)
             local = ""
             if local_limit and selected and loc.page_start == loc.page_end:
                 text = self.queries.page_text(ref.id, loc.page_start, loc.page_start)

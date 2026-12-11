@@ -7,11 +7,12 @@ export class TextReader extends ReaderBase {
     this.document = document;
     this.element.className = 'textViewer';
     this.element.replaceChildren();
+    this.pendingPages = new WeakMap();
     for (let page = 1; page <= document.pages; page++) {
       const article = node('article', 'text-page');
       article.dataset.pageNumber = String(page);
       article.style.minHeight = document.extension === '.pptx' ? '300px' : '200px';
-      const label = node('h2', 'page-label', document.extension === '.pptx' ? `幻灯片 ${page}` : document.name);
+      const label = node('h2', 'page-label', document.extension === '.pptx' ? `幻灯片 ${page}` : document.extension === '.pdf' ? `第 ${page} 页 · 文字快照` : document.name);
       const content = node('div', 'page-content', '正在读取…');
       article.append(label, content);
       this.element.append(article);
@@ -25,20 +26,30 @@ export class TextReader extends ReaderBase {
     this.scrollToSource(location);
     const article = this.element.querySelector(`[data-page-number="${location.page_start || 1}"]`) || this.element.firstElementChild;
     await this.loadPage(article);
+    if (this.document.revision && article?.dataset.loaded === 'error') throw new Error(article.querySelector('.page-content').firstChild.textContent);
     if (!this.destroyed) {
       this.scrollToSource(location);
       this.onLocation(this.getVisibleLocation());
     }
   }
-  async loadPage(article) {
-    if (!article || article.dataset.loaded || this.destroyed) return;
+  loadPage(article) {
+    if (!article || this.destroyed) return Promise.resolve();
+    const pending = this.pendingPages.get(article);
+    if (pending) return pending;
+    if (article.dataset.loaded) return Promise.resolve();
+    const loading = this.fetchPage(article).finally(() => this.pendingPages.delete(article));
+    this.pendingPages.set(article, loading);
+    return loading;
+  }
+  async fetchPage(article) {
     article.dataset.loaded = 'loading';
     try {
-      const data = await api(`/api/documents/${this.document.id}/pages/${article.dataset.pageNumber}`, {signal: this.abort.signal});
+      const revision = this.document.revision ? '?revision=' + this.document.revision + (this.document.offline ? '&offline=true' : '') : '';
+      const data = await api(`/api/documents/${this.document.id}/pages/${article.dataset.pageNumber}${revision}`, {signal: this.abort.signal});
       if (this.destroyed) return;
       const content = article.querySelector('.page-content');
       content.replaceChildren();
-      if (['.txt', '.md', '.pptx'].includes(this.document.extension)) {
+      if (['.txt', '.md', '.pptx', '.pdf'].includes(this.document.extension)) {
         content.append(node('div', 'plain-text', data.text || '此页没有可提取的文字。'));
       } else {
         const code = node('pre', 'code');

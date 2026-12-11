@@ -19,6 +19,7 @@ class SourceSnapshot(TypedDict):
     text_field: NotRequired[str]
     related_document_id: NotRequired[str | None]
     citations: NotRequired[list[dict]]
+    revision: NotRequired[str]
 
 
 @dataclass(frozen=True)
@@ -43,6 +44,7 @@ class TextOperationSource:
     start: int | None = None
     end: int | None = None
     text_field: str = 'body'
+    revision: str | None = None
 
 class OverviewStore(Protocol):
     def load(self, course_id: str) -> dict | None: ...

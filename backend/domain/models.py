@@ -75,7 +75,8 @@ class Source:
 
     def snapshot(self, document):
         return {"document_id": self.document_id, "name": document["name"],
-                "page_start": self.page_start, "page_end": self.page_end}
+                "page_start": self.page_start, "page_end": self.page_end,
+                **({'revision': document['revision']} if document.get('revision') else {})}
 
 @dataclass(frozen=True)
 class Message:

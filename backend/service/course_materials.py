@@ -1,7 +1,7 @@
 """Read-only course material snapshots for course-wide generation."""
 import asyncio
 from dataclasses import dataclass
-from backend.domain.models import material_fingerprint
+from backend.domain.models import StudyError, material_fingerprint
 from typing import Protocol
 
 
@@ -30,6 +30,13 @@ class CourseMaterials:
         documents = tuple(self.queries.documents(course_id))
         return MaterialSnapshot(documents, material_fingerprint(documents))
 
+    @staticmethod
+    async def verify_folder(folders, course_id, snapshot):
+        if folders:
+            access = await asyncio.to_thread(folders.evidence, course_id, strict=True)
+            if access and access.fingerprint != snapshot.fingerprint:
+                raise StudyError('资料版本已变化，请重新生成。', 409)
+
     async def read(self, snapshot: MaterialSnapshot) -> MaterialText:
         pages, unread = [], []
         total = 0
@@ -37,6 +44,8 @@ class CourseMaterials:
             for number in range(1, doc["pages"] + 1):
                 text = self.queries.page_text(doc["id"], number, number)
                 source = dict(document_id=doc["id"], name=doc["name"], page=number)
+                if doc.get('revision'):
+                    source['revision'] = doc['revision']
                 if text.strip():
                     pages.append({**source, "text": text})
                 else:

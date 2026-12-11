@@ -7,10 +7,11 @@ from backend.domain.text_operations import OverviewStore, OverviewGenerator
 from backend.service.course_materials import CourseMaterials
 
 class CourseOverviewService:
-    def __init__(self,repository: LibraryRepository,registry: ProfileRegistry,store: OverviewStore,generator: OverviewGenerator):
+    def __init__(self,repository: LibraryRepository,registry: ProfileRegistry,store: OverviewStore,generator: OverviewGenerator, *, folders=None):
         self.repo,self.registry,self.store,self.generator=repository,registry,store,generator
         self.materials = CourseMaterials(repository)
         self.active={}
+        self.folders = folders
 
     def get(self,course_id):
         course=self.repo.course(course_id); fingerprint=self.materials.snapshot(course_id).fingerprint
@@ -52,7 +53,6 @@ class CourseOverviewService:
             return self.store.latest(course_id) or {'status':'complete','run_id':None}
         snapshot=self.registry.snapshot(); old=self.get(course_id)
         row=dict(run_id=new_id(),course_id=course_id,status='queued',detail='等待生成',created_at=now(),calls=0,coverage={})
-        self.store.run(course_id,row['run_id'],row)
         if (mode or snapshot.mode)!='live':
             row.update(status='pending',detail='演示模式：配置真实模型后可手动生成。')
         elif 'course_overview' not in snapshot.profiles:
@@ -60,15 +60,23 @@ class CourseOverviewService:
         elif not snapshot.models[snapshot.profiles['course_overview']['model']].get('api_key'):
             row.update(status='pending',detail='尚未配置模型密钥，请在设置中保存后重新生成。')
         else:
-            materials = self.materials.snapshot(course_id)
-            task=asyncio.create_task(self._generate(course_id,course,old,snapshot,row,materials))
+            release = self.folders.lease(course_id) if self.folders else lambda: None
+            try:
+                materials = self.materials.snapshot(course_id)
+                self.store.run(course_id,row['run_id'],row)
+                task=asyncio.create_task(self._generate(course_id,course,old,snapshot,row,materials))
+            except BaseException:
+                release()
+                raise
+            task.add_done_callback(lambda _: release())
             self.active[course_id]=(task,row)
             def finished(done):
                 if done.cancelled() and self.active.get(course_id,(None,))[0] is done:
                     row.update(status='cancelled',detail='生成已停止，保留原概况。')
                     self.store.run(course_id,row['run_id'],row);self.active.pop(course_id,None)
             task.add_done_callback(finished)
-        self.store.run(course_id,row['run_id'],row)
+        if row['status'] != 'queued':
+            self.store.run(course_id,row['run_id'],row)
         return dict(row)
 
     async def _generate(self,course_id,course,old,snapshot,row,materials):
@@ -78,6 +86,7 @@ class CourseOverviewService:
             self.store.run(course_id,row['run_id'],row)
         try:
             async with asyncio.timeout(snapshot.profiles['course_overview'].get('timeout',300)):
+                await self.materials.verify_folder(self.folders, course_id, materials)
                 extracted = await self.materials.read(materials)
                 pages, row["coverage"] = extracted.pages, extracted.coverage
                 if not pages and not old.get('supplement','').strip():
@@ -85,6 +94,7 @@ class CourseOverviewService:
                 update('读取资料完成',0)
                 result=await self.generator.generate(snapshot,course_id,course['name'],old.get('supplement',''),pages,fingerprint,update)
                 self.validate(result['course_name'],result['fields'],result['main_content'],old.get('supplement',''))
+                await self.materials.verify_folder(self.folders, course_id, materials)
                 if self.materials.snapshot(course_id).fingerprint!=fingerprint:raise StudyError('生成期间资料发生变化，请重新生成。',409)
                 self.store.save(course_id,{**result,'supplement':old.get('supplement',''),'origin':'generated','input_fingerprint':fingerprint,
                         'prompt_version':snapshot.version,'coverage':row['coverage']},old['version'])

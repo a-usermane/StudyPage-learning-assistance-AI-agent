@@ -5,6 +5,7 @@ import {state} from './state/store.js';
 import {Workspace} from './pages/workspace.js';
 import {renderHomeCourses} from './pages/home.js';
 import {Shell} from './components/shell.js';
+import {FolderCourseDialog} from './components/folder-course.js';
 import {UploadDialog} from './components/uploads.js';
 import {installAgentSettings, refreshAgentStatus} from './services/agent-settings.js';
 import {installSettingsNavigation, showSettings} from './pages/settings.js';
@@ -21,9 +22,19 @@ const uploads = new UploadDialog(async (course, documentId) => {
     openCourse(course.id);
   }
 }, () => refreshCourses());
+const folderDialog = new FolderCourseDialog(async courseId => {
+  await refreshCourses();
+  if (location.hash === '#/courses/' + courseId) await workspace.load(courseId);
+  else openCourse(courseId);
+}, openCourse);
+const syncFolder = () => { if (state.folder) folderDialog.preview('sync', state.course.id); };
+$('folder-sync').onclick = syncFolder;
+$('folder-rebind').onclick = () => { if (state.folder) folderDialog.preview('rebind', state.course.id); };
+$('folder-refresh').onclick = () => { if (state.folder) workspace.load(state.course.id).catch(error => notify(error.message, true)); };
+$('folder-offline').onclick = () => { if (state.folder) workspace.load(state.course.id, state.document?.id, !state.offlineSnapshot).catch(error => notify(error.message, true)); };
 const shell = new Shell({
-  newCourse: () => uploads.open(),
-  addFiles: () => { if (state.course) uploads.open(state.course); },
+  newCourse: () => folderDialog.preview('open'),
+  addFiles: () => { if (state.folder) syncFolder(); else if (state.course) uploads.open(state.course); },
   fit: () => workspace.zoom(1),
   getSelection: () => state.reader?.getSelectionContext()?.selected_text || workspace.selection.selection?.selected_text || ''
 });

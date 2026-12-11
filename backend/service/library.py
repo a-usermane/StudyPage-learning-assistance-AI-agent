@@ -20,7 +20,8 @@ class LibraryService:
         return self.repository.create_course(Course.create(name))
 
     def import_document(self, course_id, name, category, stream):
-        self.repository.course(course_id)
+        if self.repository.course(course_id).get('storage') == 'folder':
+            raise StudyError('文件夹课程请使用同步功能。', 409)
         if category not in CATEGORIES:
             raise StudyError("资料用途无效。")
         name = (name or "未命名").replace("\\", "/").split("/")[-1][:240]
@@ -82,8 +83,10 @@ class LibraryService:
         self.repository.course(course_id)
         return self.sources.document_location(course_id, document_id, page_start, page_end)
 
-    def read_page(self, document_id, page):
+    def read_page(self, document_id, page, *, verified=False):
         document = self.repository.document(document_id)
+        if document.get('storage') == 'folder' and not verified:
+            raise StudyError('文件夹资料需要通过版本校验读取。', 409)
         Source(document_id, page, page).validate(document, document["course_id"])
         text = self.repository.page_text(document_id, page, page)
         return {"document_id": document_id, "page": page, "total": document["pages"], "text": text,
@@ -91,6 +94,8 @@ class LibraryService:
 
     def original(self, document_id):
         document = self.repository.document(document_id)
+        if document.get('storage') == 'folder':
+            raise StudyError('文件夹资料需要通过版本校验读取。', 409)
         path = self.files.path(document)
         if not path.is_file():
             raise StudyError("本地原文件缺失，请重新导入。", 404)
@@ -98,6 +103,8 @@ class LibraryService:
 
     def delete_document(self, document_id):
         document = self.repository.document(document_id)
+        if document.get('storage') == 'folder':
+            raise StudyError('文件夹资料只支持从课程隐藏。', 409)
         staged = self.files.quarantine(document)
         try:
             self.repository.delete_document(document_id)
@@ -120,6 +127,8 @@ class LibraryService:
         if action == "ask" and not question:
             raise StudyError("请输入问题。")
         document, source = self.source(course_id, document_id, page_start, page_end)
+        if document.get('storage') == 'folder':
+            raise StudyError('请通过课程学习接口使用文件夹资料。', 409)
         # Unselected questions and page previews need just one page. Selected answers
         # use the actual selected text, avoiding concatenating a huge page range.
         context = self.repository.page_text(document_id, page_start, page_start)

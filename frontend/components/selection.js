@@ -106,7 +106,7 @@ export class SelectionTools {
     tab.status = 'loading'; tab.error = ''; tab.progress = ''; this.render();
     const requestAction = action === 'explain' && tab.detailed ? 'explain_detail' : action;
     const run = this.agentRun.start(popup.courseId, popup.source, {action: requestAction, question,
-      session_id: popup.sessionId, persist: false, mode: state.agentMode}, event => {
+      session_id: popup.sessionId, persist: false, mode: state.agentMode, offline_snapshot: state.offlineSnapshot}, event => {
       if (event.type === 'start') tab.mode = event.data.mode;
       if (event.type === 'delta') { tab.progress += event.data.text; this.render(); }
     });

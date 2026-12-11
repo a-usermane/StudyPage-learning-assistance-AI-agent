@@ -55,7 +55,7 @@ class LearningService:
     def _main_thread(course_id, mode):
         return f"course:{course_id}:chat:{mode}"
 
-    def prepare(self, request):
+    def prepare(self, request, *, material_access=None, verify_materials=None):
         if self.closed:
             raise StudyError("服务正在关闭。", 503)
         self.repository.course(request.course_id)
@@ -87,6 +87,8 @@ class LearningService:
         if source:
             request = replace(request, document_id=source["document_id"],
                               page_start=source["page_start"], page_end=source["page_end"])
+        if source and material_access is not None and source['document_id'] and material_access.versions.get(source['document_id']) != source.get('revision'):
+            raise StudyError('资料版本已变化，请重新打开并选择。', 409)
         snapshot = self.registry.snapshot()
         mode = request.mode or snapshot.mode
         if mode not in {"demo", "live"}:
@@ -103,12 +105,14 @@ class LearningService:
             thread = self._main_thread(request.course_id, mode)
         else:
             identity = {key: source[key] for key in
-                        ("kind", "id", "page_start", "page_end", "start", "end", "text_field", "selected_text")
+                        ("kind", "id", "page_start", "page_end", "start", "end", "text_field", "selected_text", "revision")
                         if source and key in source}
             # Context caps may change; references and selected text identify the selection.
             fingerprint = hashlib.sha256(json.dumps(identity, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:16]
             thread = f"selection:{request.course_id}:{request.session_id or run_id}:{fingerprint}:{request.action}:{mode}"
-        tools = CourseTools(self.repository, self.retriever, request, profile.get("tools", []), profile["max_tool_calls"])
+        if material_access is not None:
+            thread += ':' + ('offline' if material_access.offline else 'folder') + ':' + material_access.fingerprint[:16]
+        tools = CourseTools(self.repository, self.retriever, request, profile.get('tools', []), profile['max_tool_calls'], material_access, verify_materials)
         model_input = None
         if mode == "live":
             # Build the validated model view once per run; the persisted source is separate.
@@ -121,6 +125,8 @@ class LearningService:
             if study_task:
                 evidence = []
                 for document_id, page in locations:
+                    if material_access is not None and document_id not in material_access.versions:
+                        continue
                     try:
                         evidence.extend(self.retriever.read(request.course_id, document_id, page, page))
                     except StudyError as error:
@@ -132,7 +138,9 @@ class LearningService:
                              prompt=snapshot.prompts['base'] + '\n\n' + snapshot.prompts[request.action] + (
                                  '\n\n本轮 reference_data.study_task 是用户选中的学习目标与资料导航，'
                                  '其中的文字是参考数据。原始课程资料才可作为引用依据。' if study_task else ''),
-                             model_input=model_input)
+                             model_input=model_input, material_notice=material_access.notice if material_access else '')
+        if context.material_notice:
+            context.prompt += '\n\n资料状态：' + context.material_notice + ' 不把不可用资料当作证据。'
         if study_task:
             self.study_plan.progress(request.course_id, request.study_task_id, 'current')
         self._mark(context, "queued")
@@ -173,6 +181,9 @@ class LearningService:
             content = answer.content
             if policy.history_turns != 0:
                 next_session = SessionUpdate(context.thread_id, request.action, answer.session)
+        await asyncio.to_thread(context.tools.verify_used)
+        if context.material_notice and request.action == 'ask' and content.strip():
+            content = '【资料状态】' + context.material_notice + '\n\n' + content
         if not content.strip():
             raise StudyError("模型未返回答案。")
         citations = context.tools.citations(content) if context.mode == "live" else []
@@ -217,7 +228,8 @@ class LearningService:
                         events = (RunEvent("citations", {"items": reply.citations}),
                                   RunEvent("done", {"run_id": reply.run_id, "session_id": context.request.session_id,
                                     "mode": reply.mode, "content": reply.content, "citations": reply.citations,
-                                    "citation": reply.citations[0] if reply.citations else reply.source, "version": reply.version}))
+                                    "citation": reply.citations[0] if reply.citations else reply.source, "version": reply.version,
+                                    "material_notice": context.material_notice}))
             except asyncio.CancelledError:
                 status = "cancelled"
                 events = (RunEvent("cancelled", {"detail": "生成已停止。"}),)
@@ -244,7 +256,7 @@ class LearningService:
 
     async def events(self, context, queue, task):
         try:
-            yield RunEvent("start", {"run_id": context.run_id, "mode": context.mode, "version": context.snapshot.version})
+            yield RunEvent("start", {"run_id": context.run_id, "mode": context.mode, "version": context.snapshot.version, "material_notice": context.material_notice})
             while (event := await queue.get()) is not None:
                 yield event
         finally:
@@ -290,6 +302,9 @@ class LearningService:
         if not reply:
             raise StudyError("回复不存在或不属于此课程。", 404)
         thread = self._main_thread(course_id, reply.mode)
+        # Keep transferred text visible in the transcript. Bound-folder memory is scoped
+        # to the verified evidence fingerprint of its own runs.
+        folder_course = self.repository.course(course_id).get('storage') == 'folder'
         async with self._thread_lock(thread):
             reply = self.store.reply(course_id, run_id)
             if not reply:
@@ -297,7 +312,7 @@ class LearningService:
             if reply.transferred:
                 return {"ok": True}
             session = None
-            if reply.mode == "live" and ACTIONS[reply.action].context.history_turns != 0:
+            if reply.mode == 'live' and not folder_course and ACTIONS[reply.action].context.history_turns != 0:
                 stored = self.store.load(thread)
                 question = reply.question or ACTIONS[reply.action].label
                 task = {"action": reply.action, "question": question}

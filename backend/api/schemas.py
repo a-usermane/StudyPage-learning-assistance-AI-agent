@@ -26,6 +26,7 @@ class TextSourceRequest(BaseModel):
     start: int | None = Field(default=None, ge=0)
     end: int | None = Field(default=None, ge=0)
     text_field: Literal['body','selected_text','content'] = 'body'
+    revision: str | None = Field(default=None, pattern='^[a-f0-9]{64}$')
 
 class NoteRequest(BaseModel):
     run_id: str | None = Field(default=None,max_length=64)

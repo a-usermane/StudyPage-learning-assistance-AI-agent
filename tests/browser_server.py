@@ -2,6 +2,7 @@
 from contextlib import asynccontextmanager
 from dataclasses import replace
 import io
+import os
 from pathlib import Path
 import sys
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
@@ -9,7 +10,20 @@ from backend.app import create_app
 from backend.config import ROOT
 from test_agent import TestGateway
 
-application = create_app(ROOT/'.cache/browser-test-data')
+folder_fixture = os.environ.get('STUDY_TEST_PICK_FOLDER')
+if folder_fixture:
+    from backend.config import Settings
+    from backend.dp.windows_folder import WindowsFolderAccess
+
+    class FixturePicker(WindowsFolderAccess):
+        def select(self):
+            return folder_fixture
+
+    test_root = ROOT / '.cache/browser-folder-test'
+    application = create_app(settings=Settings(test_root / 'data', test_root / 'cache'),
+                             folder_access=FixturePicker())
+else:
+    application = create_app(ROOT/'.cache/browser-test-data')
 original = application.router.lifespan_context
 
 @asynccontextmanager
@@ -43,4 +57,4 @@ async def fixture(app):
 application.router.lifespan_context = fixture
 if __name__=='__main__':
     import uvicorn
-    uvicorn.run(application,host='127.0.0.1',port=8002,access_log=False)
+    uvicorn.run(application,host='127.0.0.1',port=8014 if folder_fixture else 8002,access_log=False)

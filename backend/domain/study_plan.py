@@ -51,7 +51,8 @@ def progress_for(tasks, completed, current):
 
 def source_label(page):
     return {"kind": "document", "document_id": page["document_id"], "name": page["name"],
-            "page_start": page["page"], "page_end": page["page"]}
+            "page_start": page["page"], "page_end": page["page"],
+            **({'revision': page['revision']} if page.get('revision') else {})}
 
 
 def verify_plan(raw, pages, supplement, *, partial=False, allowed_ids=None):

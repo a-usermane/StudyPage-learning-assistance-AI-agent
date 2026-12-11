@@ -17,7 +17,7 @@ from backend.api.routes import router
 from backend.api.middleware import UploadBodyLimit
 
 def create_app(data_dir=None, service=None, settings=None, learning=None, config_root=None, overview=None,
-               profile_registry=None, model_gateway=None, study_plan=None):
+               profile_registry=None, model_gateway=None, study_plan=None, folder_access=None):
     settings = settings or Settings.load(data_dir)
     temp = settings.cache_dir / "tmp"
     temp.mkdir(parents=True, exist_ok=True)
@@ -57,10 +57,18 @@ def create_app(data_dir=None, service=None, settings=None, learning=None, config
             tools=runtime.tools.factories if runtime else None, adapters=gateway.adapters,
         )
         library = application.state.library
+        folders = None
+        if service is None:
+            from backend.dp.folder_storage import FolderStore
+            from backend.dp.windows_folder import WindowsFolderAccess
+            from backend.service.folders import FolderService
+            folders = FolderService(FolderStore(database), folder_access or WindowsFolderAccess((settings.data_dir, settings.cache_dir)),
+                                    library.parser, settings.upload_limit)
+        application.state.folders = folders
         if overview is None:
             overview_store = LocalOverviewStore(settings.data_dir, settings.cache_dir)
             overview_service = CourseOverviewService(library.repository, registry, overview_store,
-                                                     OverviewModelGenerator(gateway, overview_store))
+                                                     OverviewModelGenerator(gateway, overview_store), folders=folders)
         else:
             overview_service = overview
         application.state.overview = overview_service
@@ -70,7 +78,7 @@ def create_app(data_dir=None, service=None, settings=None, learning=None, config
         if plan_service is None and getattr(repository, 'path', None) is not None:
             plan_store = SQLitePlanStore(repository.path)
             plan_store.recover()
-            plan_service = StudyPlanService(repository, plan_store, registry, StudyPlanModel(gateway))
+            plan_service = StudyPlanService(repository, plan_store, registry, StudyPlanModel(gateway), folders=folders)
         application.state.study_plan = plan_service
 
         if learning is None:
@@ -122,6 +130,8 @@ def create_app(data_dir=None, service=None, settings=None, learning=None, config
         return response
 
     application.include_router(router)
+    from backend.api.folder_routes import router as folder_router
+    application.include_router(folder_router)
     from backend.api.agent_routes import router as agent_router
     application.include_router(agent_router)
     from backend.api.overview_routes import router as overview_router

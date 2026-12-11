@@ -34,7 +34,18 @@ export class PDFReader extends ReaderBase {
       });
       this.abort.signal.addEventListener('abort', resolve, {once: true});
     });
-    this.task = pdfjs.getDocument({url: `/api/documents/${document.id}/original`,
+    const original = `/api/documents/${document.id}/original`;
+    let source = {url: original};
+    if (document.revision) {
+      const response = await fetch(original + '?revision=' + document.revision, {signal: this.abort.signal, cache: 'no-store'});
+      if (!response.ok) {
+        const error = await response.json().catch(() => ({}));
+        throw new Error(error.detail || '无法读取课程原件。');
+      }
+      source = {data: new Uint8Array(await response.arrayBuffer())};
+    }
+    if (this.destroyed) return;
+    this.task = pdfjs.getDocument({...source,
       cMapUrl: '/static/vendor/pdfjs/cmaps/', cMapPacked: true,
       standardFontDataUrl: '/static/vendor/pdfjs/standard_fonts/',
       wasmUrl: '/static/vendor/pdfjs/wasm/', iccUrl: '/static/vendor/pdfjs/iccs/', isEvalSupported: false});

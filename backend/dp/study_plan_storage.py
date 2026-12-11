@@ -63,7 +63,7 @@ class SQLitePlanStore:
 
     @staticmethod
     def _fingerprint(db, course_id):
-        return material_fingerprint(db.execute("SELECT id,sha256 FROM documents WHERE course_id=?", (course_id,)))
+        return material_fingerprint(db.execute("SELECT d.id,d.sha256 FROM documents d LEFT JOIN folder_documents f ON f.document_id=d.id WHERE d.course_id=? AND (f.state IS NULL OR f.state='ready')", (course_id,)))
 
     @staticmethod
     def _version(db, version_id):

@@ -9,11 +9,12 @@ from .course_materials import CourseMaterials
 
 
 class StudyPlanService:
-    def __init__(self, repository, store: PlanStore, registry: ProfileRegistry, generator: PlanGenerator):
+    def __init__(self, repository, store: PlanStore, registry: ProfileRegistry, generator: PlanGenerator, *, folders=None):
         self.repository, self.store, self.registry, self.generator = repository, store, registry, generator
         self.materials = CourseMaterials(repository)
         self.active = {}
         self.closed = False
+        self.folders = folders
 
     def get(self, course_id):
         self.repository.course(course_id)
@@ -26,7 +27,12 @@ class StudyPlanService:
 
     def publish(self, course_id, draft_id):
         self.repository.course(course_id)
-        self.store.publish(course_id, draft_id)
+        if self.folders:
+            with self.folders.hold(course_id):
+                self.folders.evidence(course_id, strict=True)
+                self.store.publish(course_id, draft_id)
+        else:
+            self.store.publish(course_id, draft_id)
         return self.get(course_id)
 
     def progress(self, course_id, task_id, status):
@@ -50,10 +56,16 @@ class StudyPlanService:
             row.update(status="pending", detail="缺少 study_plan 配置。")
         elif not snapshot.models[profile["model"]].get("api_key"):
             row.update(status="pending", detail="请先在设置中配置模型密钥。")
-        self.store.save_run(course_id, row)
         if row["status"] == "queued":
-            materials = self.materials.snapshot(course_id)
-            task = asyncio.create_task(self._generate(course_id, course["name"], state, snapshot, row, materials))
+            release = self.folders.lease(course_id) if self.folders else lambda: None
+            try:
+                materials = self.materials.snapshot(course_id)
+                self.store.save_run(course_id, row)
+                task = asyncio.create_task(self._generate(course_id, course['name'], state, snapshot, row, materials))
+            except BaseException:
+                release()
+                raise
+            task.add_done_callback(lambda _: release())
             self.active[course_id] = task, row
 
             def after(done):
@@ -62,6 +74,8 @@ class StudyPlanService:
                     self.active.pop(course_id, None)
                     self.store.save_run(course_id, row)
             task.add_done_callback(after)
+        else:
+            self.store.save_run(course_id, row)
         return dict(row)
 
     async def _generate(self, course_id, name, state, snapshot, row, materials):
@@ -72,12 +86,14 @@ class StudyPlanService:
         try:
             async with asyncio.timeout(snapshot.profiles["study_plan"].get("timeout", 300)):
                 update("正在读取课程资料", 0)
+                await self.materials.verify_folder(self.folders, course_id, materials)
                 content = await self.materials.read(materials)
                 row["coverage"] = content.coverage
                 if not content.pages and not state["supplement"]:
                     raise StudyError("没有可提取的课程正文或考纲补充，未调用模型。")
                 proposal = await self.generator.generate(snapshot, name, state["supplement"], content.pages, update)
                 payload = verify_plan(proposal, content.pages, state["supplement"])
+                await self.materials.verify_folder(self.folders, course_id, materials)
                 draft = dict(id=new_id(), base_id=state["active"]["id"] if state["active"] else None,
                              fingerprint=materials.fingerprint, supplement_version=state["supplement_version"],
                              prompt_version=snapshot.version, coverage=content.coverage, content=payload)
@@ -132,7 +148,8 @@ class StudyPlanService:
                 topics.append({"title": topic["title"], "description": topic["description"][:180]})
             for source in topic["sources"]:
                 doc = docs.get(source["document_id"])
-                if doc and 1 <= source["page_start"] <= doc["pages"]:
+                if (doc and 1 <= source['page_start'] <= doc['pages']
+                        and (not doc.get('revision') or source.get('revision') == doc['revision'])):
                     references[doc["id"]].add(source["page_start"])
         locations = [(identity, page) for identity, pages in references.items() for page in sorted(pages)]
         return {"title": task["title"], "goal": task["goal"], "topics": topics}, locations[:3]
