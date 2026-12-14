@@ -193,10 +193,56 @@ class AgentTests(unittest.IsolatedAsyncioTestCase):
         context,events = await self.collect(AgentRequest(self.course,question='skill-test',document_id=self.doc,mode='live'))
         self.assertFalse([e.data for e in events if e.type=='error'],events)
         self.assertTrue(any(e.type=='tool' and e.data['name']=='read_file' for e in events))
+        self.assertEqual([e.data["id"] for e in events if e.type == "skill"], ["course-concepts"])
         tools = await self.mcp.tools(self.registry.snapshot(),['terminology'])
         self.assertTrue(tools)
         result = await self.mcp.call(tools[0][1],{'term':'gradient descent'})
         self.assertIn('梯度下降',str(result))
+
+    async def test_skill_request_is_ordered_one_turn_only_and_restricted(self):
+        from backend.service.skills import SkillManagementService
+        registry = LocalProfileRegistry(ROOT, extension_dir=self.root / 'extensions')
+        self.learning.registry = registry
+        manager = SkillManagementService(registry)
+        def save(name, mode, body=None):
+            content = None if body is None else dict(display_name='', description='test',
+                                                      instructions=body, references={})
+            manager.save(manager.list()['version'], name, operation='create' if body else 'edit',
+                         mode=mode, content=content)
+
+        save('first', 'manual', 'UNIQUE_FIRST_MARKER')
+        save('second', 'manual', 'UNIQUE_SECOND_MARKER')
+        observed = []
+        original = TestModel.answer
+        def spy(model, messages):
+            observed.append(str(messages[0].content))
+            return original(model, messages)
+        with patch.object(TestModel, 'answer', spy):
+            ctx, events = await self.collect(self.request(skill_ids=('second','first')))
+            self.assertEqual(events[-1].type, 'done', events)
+            self.assertEqual([e.data['id'] for e in events if e.type == 'skill'], ['second','first'])
+            self.assertTrue(observed)
+            for prompt in observed:
+                self.assertLess(prompt.index('UNIQUE_SECOND_MARKER'), prompt.index('UNIQUE_FIRST_MARKER'))
+                self.assertNotIn('/skills/course-concepts/', prompt)
+            self.assertNotIn('UNIQUE_SECOND_MARKER', str(self.sessions.load(ctx.thread_id)))
+            observed.clear()
+            _, events = await self.collect(self.request())
+            self.assertEqual(events[-1].type, 'done')
+            self.assertNotIn('UNIQUE_FIRST_MARKER', str(observed))
+            self.assertNotIn('/skills/second/', str(observed))
+        save('first', 'off')
+        for ids in [('first',), ('second','second'), ('missing',)]:
+            with self.assertRaises(StudyError):
+                self.learning.prepare(self.request(skill_ids=ids))
+        with self.assertRaises(StudyError):
+            self.learning.prepare(AgentRequest(self.course, question='x', mode='demo', skill_ids=('second',)))
+        manager.save(manager.list()['version'], 'second', operation='delete')
+        self.assertEqual([s['id'] for s in self.library.history(self.course)[0]['skills']], ['second','first'])
+        save('long', 'manual', '示例' * 10000)
+        _, events = await self.collect(self.request(skill_ids=('long',)))
+        self.assertEqual(events[-1].type, 'error')
+        self.assertIn('Skill', events[-1].data['detail'])
 
     async def test_config_reload_atomic_plugin_switch_and_secret_hidden(self):
         for name in ('config','prompts','skills','plugins'):

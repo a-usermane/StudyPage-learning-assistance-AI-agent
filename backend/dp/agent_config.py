@@ -10,6 +10,7 @@ import tempfile
 from threading import RLock
 import yaml
 from dotenv import dotenv_values
+from backend.dp.extensions import LocalExtensions, apply_preferences
 from backend.domain.models import StudyError
 from backend.domain.agent import ConfigSnapshot
 from backend.domain.learning_actions import ACTIONS, LearningAction
@@ -19,8 +20,9 @@ WORKFLOWS = {"course_qa", "direct_translation", "contextual_explanation", "page_
 TOOLS = {"list_documents", "search_documents", "read_pages", "search_notes"}
 
 class LocalProfileRegistry:
-    def __init__(self, root, workflows=None, tools=None, adapters=None):
+    def __init__(self, root, workflows=None, tools=None, adapters=None, extension_dir=None):
         self.root = Path(root).resolve()
+        self.extensions = LocalExtensions(extension_dir or self.root / "data/extensions")
         self.workflows = set(workflows or WORKFLOWS)
         self.tools = TOOLS | set(tools or ())
         self.adapters = set(adapters or {"openai_compatible"})
@@ -150,7 +152,21 @@ class LocalProfileRegistry:
             self.last_error = None
             return self.prompt_settings()
 
-    def _load(self, local_secrets=None, prompt_overrides=None):
+    def change_extensions(self, version, change):
+        with self._lock:
+            try:
+                prefs = self.extensions.preferences()
+                if version != self.current.version or self._load(preferences=prefs).version != version:
+                    raise StudyError("配置已更改，请重新载入再保存。", 409)
+                self.current = self.extensions.commit(prefs, change, lambda p: self._load(preferences=p))
+                self.last_error = None
+                return self.snapshot()
+            except StudyError:
+                raise
+            except Exception:
+                raise StudyError("无法保存扩展，请检查本地配置和目录权限。") from None
+
+    def _load(self, local_secrets=None, prompt_overrides=None, preferences=None):
         model_config = yaml.safe_load(self.read("config/models.yaml"))
         agents = yaml.safe_load(self.read("config/agents.yaml"))
         mcp = json.loads(self.read("config/mcp.json")).get("servers", {})
@@ -174,20 +190,8 @@ class LocalProfileRegistry:
             env_name = model.get("api_key_env", "STUDY_API_KEY")
             model["api_key"] = os.environ.get(env_name) or secrets.get(env_name) or ""
             model["key_source"] = "environment" if os.environ.get(env_name) else "local" if secrets.get(env_name) else "none"
-        skills = {}
-        for file in sorted(self.path("skills").glob("*/SKILL.md")):
-            body = file.read_text(encoding="utf-8")
-            parts = body.split("---", 2)
-            metadata = yaml.safe_load(parts[1]) if len(parts) == 3 else {}
-            name = metadata.get("name")
-            if not name or name in skills or not re.fullmatch(r"[a-z0-9-]+", name):
-                raise StudyError("Skill 名称无效或重复。")
-            files = {}
-            for resource in file.parent.rglob("*"):
-                if resource.is_file() and resource.suffix == ".md":
-                    safe = self.path(str(resource.relative_to(self.root)))
-                    files[str(safe.relative_to(file.parent)).replace("\\", "/")] = safe.read_text(encoding="utf-8")
-            skills[name] = {"description": metadata.get("description", ""), "files": files}
+        prefs = preferences if preferences is not None else self.extensions.preferences()
+        skills = self.extensions.load(self.path("skills"), prefs)
         defaults = agents.get("defaults", {})
         profiles = {name: {**defaults, **value} for name, value in agents["profiles"].items()}
         plugins, claimed = [], set()
@@ -197,7 +201,7 @@ class LocalProfileRegistry:
             try:
                 plugin = yaml.safe_load(manifest.read_text(encoding="utf-8"))
                 self.path(str(manifest.relative_to(self.root)))
-                entry.update(id=plugin["id"], version=plugin["version"])
+                entry.update(id=plugin["id"], version=plugin["version"], skills=plugin.get("skills", []), mcp=plugin.get("mcp", []))
                 declared_skills.update(plugin.get('skills',[]))
                 declared_mcp.update(plugin.get('mcp',[]))
                 if not plugin.get("enabled", False):
@@ -231,6 +235,7 @@ class LocalProfileRegistry:
         enabled_skills = (set(skills) - declared_skills) | active_skills
         enabled_mcp = (set(mcp) - declared_mcp) | active_mcp
         self._validate_profiles(profiles, models, skills, mcp)
+        apply_preferences(skills, profiles, mcp, plugins, prefs, enabled_skills, enabled_mcp)
         def prompt_text(relative):
             path = self.path(relative)
             if prompt_overrides and path in prompt_overrides:
@@ -239,11 +244,9 @@ class LocalProfileRegistry:
         prompts = {"base": prompt_text("prompts/base.md")}
         for name, profile in profiles.items():
             prompts[name] = prompt_text(profile["prompt"])
-            profile["skills"] = [n for n in profile.get("skills", []) if n in enabled_skills]
             if name in ACTIONS:
                 profiles[name] = ACTIONS[name].context.restrict_profile(profile)
         for name, server in mcp.items():
-            server["enabled"] = bool(server.get("enabled", False) and name in enabled_mcp)
             if server.get("transport") not in {"stdio", "http"}:
                 raise StudyError("MCP transport 只能为 stdio 或 http。")
             if server["transport"] == "http" and not server.get("url", "").startswith(("https://", "http://")):

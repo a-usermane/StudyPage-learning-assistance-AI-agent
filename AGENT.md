@@ -35,6 +35,33 @@ config/agents.yaml 支持选择模型、提示词、已注册流程、工具白�
 
 示例 Skill 在 skills/course-concepts。Deep Agents 先发现描述，按需读取 SKILL.md 与 Markdown 参考资料；首版不执行 Skill 脚本。模型只拥有虚拟状态的只读文件工具，没有通用磁盘访问、shell、资料写入和自动委派。
 
+### 调用和管理
+
+在「扩展管理 → Skills」中切换调用模式。「自动＋手动」允许主对话按需发现，也可以使用 `\` 或工具面板指定；「仅手动」不出现在自动发现列表；「停用」对所有功能生效。原插件停用时，所属资源不可用。详细解释仍受原来的功能白名单限制。未手动选择时，主对话按现有 Deep Agents 机制自动加载。
+
+选择多个 Skill 后，主指令按选择顺序进入本轮系统上下文，参考资料通过虚拟目录 `/skills/<id>/` 按需读取。本轮只开放所选的 Skill。权限、课程隔离和引用规则不变。上下文放不下时减少标签或缩短指令。重试沿用原选择；新请求使用已保存的新版本。
+
+支持选择单个 UTF-8 的 SKILL.md、包含一份 Skill 的本地文件夹或 ZIP，也可输入公开 GitHub 仓库、目录或 SKILL.md 链接。GitHub 通过官方 API 固定到提交；多份 Skill 时先选择目录。仓库树过大、请求限流或离线时可改用本地导入。确认前核对完整指令、来源和忽略项。只保留 Markdown，依赖脚本的流程无法直接执行。最多 32 个 Markdown 文件、总计 1 MB、主指令最多 20,000 字符。名称冲突请更换标识符。预览票据有效期 15 分钟。
+
+示例文件：
+
+```markdown
+---
+name: concept-check
+display_name: 概念检查
+description: 用户学习完一个课程概念后，检查能否说清它的适用条件。
+---
+根据用户刚提到的概念和课程资料，只提出一道辨析题，先不揭晓答案。
+```
+
+`data/extensions/preferences.json` 指向当前版本。自定义内容保存在其同级的 skills 目录，内置项的本地修改保存在 overrides，可还原。删除自定义项不会更改已保存的对话标签。项目内置文件仍通过 skills 目录提供。管理界面保存时校验配置版本；冲突时重载后再修改。
+
+接口：GET /api/agent/skills 返回目录及版本；主对话 runs 请求可带 `"skill_ids":["course-concepts"]`，SSE 的 skill 事件提供来源、标识符、名称、描述和内容版本。管理写请求携带 expected_version。导入先 POST /api/agent/skill-imports/preview（multipart），再用预览 token、id、expected_version 确认。连接测试仅发现工具，不调用模型或业务工具。
+
+验证：运行 `tests/browser_server.py` 后执行 `node tests/browser_skills.cjs`；使用项目的 Edge 和 Playwright 测试环境。后端 `test_extensions.py` 使用模拟 GitHub 响应和临时数据目录，`test_agent.py` 使用模拟模型检查 Skill 隔离和顺序。
+
+### MCP 和插件
+
 config/mcp.json 支持本地 stdio 和远程 HTTP。{python} 替换为项目解释器，{root} 替换为项目根目录。示例 examples/terminology_mcp.py 是离线、只读的术语工具。每次连接和调用最多 15 秒，会在请求结束时关闭会话和子进程。
 
 MCP 必须指定工具白名单；白名单应只包含你确认只读的工具。程序无法证明任意第三方 MCP 服务没有副作用。密钥不会作为工具参数交给 MCP。修改连接后重载配置，新请求使用新设置。

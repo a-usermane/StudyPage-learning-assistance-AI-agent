@@ -11,6 +11,7 @@ from deepagents.profiles import register_harness_profile, HarnessProfile, Genera
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from backend.domain.agent import RunEvent, RuntimeAnswer, SessionState
 from backend.domain.learning_actions import ACTIONS
+from backend.domain.skills import badge
 from backend.domain.models import StudyError
 from backend.dp.learning_messages import (
     PARTIAL_PAGE_NOTICE, SUMMARY_SOURCE, compact_summary, conversation_turns, input_message,
@@ -49,6 +50,7 @@ class RuntimeGuard(AgentMiddleware):
     def __init__(self, allowed, limit, context):
         self.allowed, self.limit = set(allowed), limit
         self.run_id, self.value, self.course_tools = context.run_id, context.model_input, context.tools
+        self.manual = bool(context.request.skill_ids)
         self.steps = 0
         self.effective_messages = []
 
@@ -69,7 +71,12 @@ class RuntimeGuard(AgentMiddleware):
 
         while history and not fits(self.value):
             history.pop(0)
-        self.value = reduce_input(self.value, fits)
+        try:
+            self.value = reduce_input(self.value, fits)
+        except StudyError:
+            if self.manual:
+                raise StudyError("本轮上下文超出预算，请减少所选 Skill 或缩短指令。") from None
+            raise
         fitted = [message for group in history for message in group]
         fitted.extend([input_message(self.value, self.run_id), *active])
         self.course_tools.record_evidence(self.value.materials)
@@ -204,7 +211,7 @@ class LearningRuntime:
             guard,
         ]
         agent = create_deep_agent(model=model,tools=tools,system_prompt=context.prompt,backend=backend,
-                    skills=["/skills/"] if context.profile.get("skills") else None,checkpointer=saver,
+                    skills=["/skills/"] if context.profile.get("skills") and not context.request.skill_ids else None,checkpointer=saver,
                     middleware=middleware)
         return agent, guard
 
@@ -218,7 +225,8 @@ class LearningRuntime:
             agent, guard = await self.build(model,config,context,saver)
             run_config = {"configurable":{"thread_id":context.run_id},"recursion_limit":int(context.profile["max_steps"])}
             inputs = {"messages":[*self.history(context),user],"files":files}
-            seen = set()
+            seen, pending, loaded = set(), {}, set()
+            automatic = {f"/skills/{n}/SKILL.md": n for n in context.profile.get("skills", [])} if not context.request.skill_ids else {}
             try:
                 async for kind, payload in agent.astream(inputs,run_config,stream_mode=["messages","updates"],subgraphs=False):
                     if kind == "messages":
@@ -234,7 +242,15 @@ class LearningRuntime:
                             if not isinstance(update,dict):
                                 continue
                             for message in update.get("messages",[]):
+                                if getattr(message, "type", "") == "tool":
+                                    name = pending.pop(message.tool_call_id, None)
+                                    if (name and name not in loaded and message.status == "success" and message.content
+                                            and not str(message.content).startswith(("Error", "Warning"))):
+                                        loaded.add(name)
+                                        yield RunEvent("skill", badge(context.snapshot.skills[name], "auto"))
                                 for call in getattr(message,"tool_calls",[]):
+                                    if call["name"] == "read_file":
+                                        pending[call["id"]] = automatic.get(call["args"].get("file_path"))
                                     if call["id"] not in seen:
                                         seen.add(call["id"])
                                         yield RunEvent("tool",{"name":call["name"],"status":"running"})

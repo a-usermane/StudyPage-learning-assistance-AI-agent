@@ -1,6 +1,7 @@
 import {$, node, notify} from '../shared/dom.js';
 import {api, post} from './client.js';
 import {state, remember} from '../state/store.js';
+import {refreshExtensions} from './extensions.js';
 import {installPromptSettings, refreshPromptSettings} from './prompt-settings.js';
 
 export async function refreshAgentStatus() {
@@ -64,7 +65,7 @@ export function installAgentSettings() {
   const reload = node('button', 'quiet', '重载本地配置');
   reload.onclick = async () => {
     reload.disabled = true;
-    try { await post('/api/agent/config/reload', {}); await refreshAgentStatus(); await refreshPromptSettings(); notify('配置已重载，新请求将使用新配置。'); }
+    try { await post('/api/agent/config/reload', {}); await refreshAgentStatus(); await refreshPromptSettings(); await refreshExtensions(); notify('配置已重载，新请求将使用新配置。'); }
     catch (error) { notify(error.message, true); }
     finally { reload.disabled = false; }
   };

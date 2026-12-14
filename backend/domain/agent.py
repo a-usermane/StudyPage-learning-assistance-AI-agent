@@ -40,6 +40,7 @@ class AgentRequest:
     source: dict | None = None
     study_task_id: str | None = None
     offline_snapshot: bool = False
+    skill_ids: tuple[str, ...] = ()
 
 @dataclass(frozen=True)
 class RunEvent:
@@ -103,6 +104,7 @@ class RunContext:
     model_input: LearningInput | None = None
     session: "SessionState" = field(default_factory=lambda: SessionState())
     material_notice: str = ""
+    loaded_skills: list[dict] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -131,6 +133,7 @@ class StoredReply:
     citations: list[Citation]
     version: str
     transferred: bool = False
+    skills: tuple[dict, ...] = ()
 
 
 @dataclass(frozen=True)

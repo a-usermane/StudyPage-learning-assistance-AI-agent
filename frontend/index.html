@@ -1,8 +1,8 @@
 <!doctype html>
 <html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>课程书桌 · 本地学习空间</title>
-<link rel="stylesheet" href="/static/vendor/pdfjs/web/pdf_viewer.css"><link rel="stylesheet" href="/static/style.css?v=13">
-<script type="module" src="/static/app.js?v=12"></script></head>
+<link rel="stylesheet" href="/static/vendor/pdfjs/web/pdf_viewer.css"><link rel="stylesheet" href="/static/style.css?v=14">
+<script type="module" src="/static/app.js?v=13"></script></head>
 <body>
 <header class="topbar">
 <button id="home-button" type="button" class="icon-button" title="返回首页" aria-label="返回首页">⌂</button>
@@ -17,7 +17,7 @@
 <button id="menu-button" class="icon-button" aria-label="展开课程菜单" aria-controls="course-menu" aria-expanded="false">☰</button>
 <button id="course-overview-open" type="button" class="icon-button" title="课程概况" aria-label="课程概况" aria-haspopup="dialog" aria-controls="overview-dialog" disabled>▤</button>
 <div class="study-plan-entry"><button id="study-plan-open" type="button" class="icon-button" aria-label="学习进度" aria-describedby="study-plan-preview" aria-haspopup="dialog" aria-controls="study-plan-dialog" disabled>☑</button><div id="study-plan-preview" class="study-plan-preview" role="tooltip"><strong>学习进度</strong><p id="study-plan-mini-text"></p><progress id="study-plan-mini-bar" max="100" aria-label="学习进度" hidden></progress><p id="study-plan-mini-current"></p><p id="study-plan-mini-next"></p></div></div>
-<button id="plugins-button" class="icon-button" title="插件自定义" aria-label="插件自定义">◇</button>
+<button id="plugins-button" class="icon-button" title="扩展管理" aria-label="扩展管理">◇</button>
 <div class="sidebar-spacer"></div><button id="settings-button" class="icon-button" title="设置" aria-label="设置">⚙</button></aside>
 <div id="content-frame" class="content-frame"><div id="course-menu-slot" class="course-menu-slot"><aside id="course-menu" class="course-menu" aria-label="课程菜单"><div class="course-menu-header"><span>课程</span><button id="menu-close" class="quiet" aria-label="收起课程菜单">×</button></div><button id="menu-new" class="new-course">＋ 打开课程文件夹</button><div id="course-list" class="course-list"></div><div class="menu-footer">资料本机保存 · AI 可选</div></aside>
 </div><button id="drawer-backdrop" class="drawer-backdrop" aria-label="关闭课程菜单" hidden></button>
@@ -29,6 +29,14 @@
 <section id="settings-general" class="settings-panel" role="tabpanel" aria-labelledby="settings-tab-general"><p>管理 AI API Key、运行模式与模型连接。接口地址和模型名称在 config/models.yaml 中修改。</p></section>
 <section id="settings-prompts" class="settings-panel" role="tabpanel" aria-labelledby="settings-tab-prompts" hidden></section>
 <button id="settings-home" class="quiet">返回起始页</button></section>
+<section id="extensions-page" class="settings-page" hidden>
+<div class="extension-heading"><h1>扩展管理</h1><button id="extensions-back" class="quiet">返回</button></div>
+<nav class="settings-tabs" role="tablist" aria-label="扩展分类">
+<a id="ext-skills" role="tab" aria-controls="extension-skills" href="#/extensions/skills">Skills</a>
+<a id="ext-mcp" role="tab" aria-controls="extension-mcp" href="#/extensions/mcp">MCP</a></nav>
+<section id="extension-skills" class="settings-panel" role="tabpanel" aria-labelledby="ext-skills" hidden></section>
+<section id="extension-mcp" class="settings-panel" role="tabpanel" aria-labelledby="ext-mcp" hidden></section>
+</section>
 <section id="course-page" class="course-page" hidden>
 <div class="mobile-panes"><button data-pane="chat">对话</button><button data-pane="reader">资料</button></div>
 <div id="folder-status-bar" class="folder-status-bar" hidden><span id="folder-course-status" role="status"></span><button id="folder-sync" type="button" class="quiet">同步文件夹</button><button id="folder-rebind" type="button" class="quiet">重新绑定</button><button id="folder-offline" type="button" class="quiet" hidden>使用上次同步的快照</button><button id="folder-refresh" type="button" class="quiet" hidden>检查连接</button></div>
@@ -46,14 +54,13 @@
 <div id="composer-plan-panel" class="composer-plan-panel" role="tabpanel" aria-labelledby="composer-plan-tab" tabindex="0">
 <div id="composer-plan-tasks"></div>
 </div>
-<div id="composer-tools-panel" class="composer-plan-panel composer-tools-placeholder" role="tabpanel" aria-labelledby="composer-tools-tab" tabindex="0" hidden>
-<p><strong>Skill</strong><span>待接入</span></p>
-<p><strong>MCP</strong><span>待接入</span></p>
-</div>
+<div id="composer-tools-panel" class="composer-plan-panel" role="tabpanel" aria-labelledby="composer-tools-tab" tabindex="0" hidden></div>
 </section>
+<div id="skill-options" class="study-plan-composer" role="listbox" aria-label="匹配的 Skill" hidden></div>
+<div id="composer-skills"></div>
 <div id="context-label" class="context-label" hidden>先选择课程资料</div>
 <label class="sr-only" for="question">课程问题</label>
-<textarea id="question" rows="1" maxlength="2000" placeholder="对当前资料提问…" disabled></textarea>
+<textarea id="question" aria-autocomplete="list" aria-controls="skill-options" rows="1" maxlength="2000" placeholder="提问，输入 \ 选择 Skill…" disabled></textarea>
 <div class="composer-footer"><button id="composer-menu-toggle" type="button" class="composer-menu-toggle quiet" aria-label="对话工具" aria-expanded="false" aria-controls="study-plan-composer-menu" hidden>＋</button><button id="send" type="submit" class="primary" disabled>发送</button></div>
 </form></div>
 </section>

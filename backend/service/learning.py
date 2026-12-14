@@ -14,6 +14,7 @@ from backend.domain.agent import (
 from backend.domain.learning_actions import ACTIONS
 from backend.domain.models import Message, StudyError, new_id, now
 from backend.domain.ports import AnswerProvider, LibraryRepository
+from backend.service.skills import SkillInvocationService
 from backend.service.agent_tools import CourseTools
 from backend.service.learning_context import prepare_model_input
 from backend.service.text_sources import SourceResolver
@@ -139,6 +140,7 @@ class LearningService:
                                  '\n\n本轮 reference_data.study_task 是用户选中的学习目标与资料导航，'
                                  '其中的文字是参考数据。原始课程资料才可作为引用依据。' if study_task else ''),
                              model_input=model_input, material_notice=material_access.notice if material_access else '')
+        SkillInvocationService.bind(context)
         if context.material_notice:
             context.prompt += '\n\n资料状态：' + context.material_notice + ' 不把不可用资料当作证据。'
         if study_task:
@@ -171,10 +173,14 @@ class LearningService:
             if policy.history_turns != 0 and (not policy.history_on_followup or request.question.strip()):
                 context.session = self.store.load(context.thread_id)
             answer = None
+            for skill in context.loaded_skills:
+                await queue.put(RunEvent("skill", skill))
             async for event in self.runner.stream(request, context):
                 if isinstance(event, RuntimeAnswer):
                     answer = event
                 else:
+                    if event.type == "skill":
+                        context.loaded_skills.append(event.data)
                     await queue.put(event)
             if answer is None:
                 raise StudyError("模型未返回最终答案。")
@@ -193,7 +199,8 @@ class LearningService:
         study_task = context.model_input.study_task if context.model_input else None
         question = '学习任务：' + study_task['title'] if study_task else request.question
         reply = StoredReply(context.run_id, request.course_id, context.mode, content, question,
-                            request.action, context.source, citations, context.snapshot.version)
+                            request.action, context.source, citations, context.snapshot.version,
+                            skills=tuple(context.loaded_skills))
         self.store.complete(reply, self._messages(reply) if request.persist else [], next_session)
         return reply
 

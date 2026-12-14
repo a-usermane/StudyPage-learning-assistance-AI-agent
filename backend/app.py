@@ -54,8 +54,15 @@ def create_app(data_dir=None, service=None, settings=None, learning=None, config
         runtime = LearningRuntime(gateway, mcp, settings.data_dir / "db/checkpoints.db") if learning is None else None
         registry = profile_registry if profile_registry is not None else LocalProfileRegistry(
             config_root or ROOT, workflows=runtime.workflows if runtime else None,
-            tools=runtime.tools.factories if runtime else None, adapters=gateway.adapters,
+            tools=runtime.tools.factories if runtime else None, adapters=gateway.adapters, extension_dir=settings.data_dir / "extensions",
         )
+        from backend.dp.skill_imports import GitHubReader, local_import
+        from backend.service.skills import SkillManagementService, MCPManagementService
+        from backend.service.skill_imports import SkillImportService
+        application.state.skills = SkillManagementService(registry)
+        application.state.skill_imports = SkillImportService(
+            application.state.skills, settings.cache_dir / "skill-imports", local_import, GitHubReader())
+        application.state.mcp = MCPManagementService(registry, mcp)
         library = application.state.library
         folders = None
         if service is None:
@@ -134,6 +141,8 @@ def create_app(data_dir=None, service=None, settings=None, learning=None, config
     application.include_router(folder_router)
     from backend.api.agent_routes import router as agent_router
     application.include_router(agent_router)
+    from backend.api.extensions import router as extension_router
+    application.include_router(extension_router)
     from backend.api.overview_routes import router as overview_router
     application.include_router(overview_router)
     from backend.api.study_plan_routes import router as study_plan_router

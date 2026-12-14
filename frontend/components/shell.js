@@ -34,7 +34,7 @@ export class Shell {
     installNavigationIcons();
     $('home-button').onclick = $('settings-home').onclick = () => { location.hash = '#/'; };
     $('settings-button').onclick = () => { location.hash = '#/settings'; };
-    $('plugins-button').onclick = () => this.help('本地学习插件', '插件通过 plugins 目录中的 plugin.yaml 配置启停，可组合提示词、Skill 和只读 MCP。修改后到设置页重载配置，状态也会在设置页显示。');
+    $('plugins-button').onclick = () => { location.hash = '#/extensions/skills'; };
     $('menu-button').onclick = () => this.toggleMenu();
     $('menu-close').onclick = () => this.menuPreview ? this.endMenuPreview() : this.toggleMenu(false);
     $('drawer-backdrop').onclick = () => this.toggleMenu(false);
@@ -154,8 +154,9 @@ export class Shell {
   }
   showPage(name) {
     this.endMenuPreview();
-    for (const page of ['home', 'course', 'settings']) $(`${page}-page`).hidden = page !== name;
+    for (const page of ['home', 'course', 'settings', 'extensions']) $(`${page}-page`).hidden = page !== name;
     $('home-button').classList.toggle('active', name === 'home');
+    $('plugins-button').classList.toggle('active', name === 'extensions');
     $('settings-button').classList.toggle('active', name === 'settings');
     if (innerWidth <= 800) this.toggleMenu(false);
     this.updateCommands();

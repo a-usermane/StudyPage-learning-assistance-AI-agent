@@ -6,6 +6,9 @@ import {Conversation} from '../components/conversation.js';
 import {SelectionTools} from '../components/selection.js';
 import {AutoGrowInput} from '../components/input.js';
 import {CourseOverview} from '../components/course-overview.js';
+import {SkillComposer} from '../components/skill-composer.js';
+import {tags} from '../components/skill-tags.js';
+import {ComposerPlanMenu} from '../components/composer-plan-menu.js';
 import {StudyPlan} from '../components/study-plan.js';
 import {folderRequest, folderStatus} from '../components/folder-course.js';
 import {AgentRunController} from '../services/agent-run.js';
@@ -16,7 +19,9 @@ export class Workspace {
     this.onCoursesChanged = onCoursesChanged;
     this.version = this.documentVersion = 0;
     this.overview = new CourseOverview();
-    this.studyPlan = new StudyPlan({startTask: task => this.startStudyTask(task), navigate: source => this.goSource(source)});
+    this.menu = new ComposerPlanMenu(() => this.studyPlan.refresh());
+    this.skills = new SkillComposer(this.menu, $('question'));
+    this.studyPlan = new StudyPlan({closeMenu: () => this.menu.close(), startTask: task => this.startStudyTask(task), navigate: source => this.goSource(source)});
     this.conversation = new Conversation(source => this.goSource(source));
     this.selection = new SelectionTools(this.conversation);
     this.chatRun = new AgentRunController();
@@ -34,6 +39,7 @@ export class Workspace {
     $('summary').onclick = () => this.send('summary');
     $('chat-form').onsubmit = event => { event.preventDefault(); this.send('ask', $('question').value.trim()); };
     $('question').onkeydown = event => {
+      if (this.skills.key(event)) return;
       if (event.key !== 'Enter' || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey ||
           event.isComposing || event.keyCode === 229) return;
       event.preventDefault();
@@ -43,6 +49,10 @@ export class Workspace {
   }
   async load(courseId, preferredDocument, offline = false) {
     this.chatRun.reset();
+    this.menu.reset();
+    if (this.draftCourse && this.draftCourse !== courseId) this.composerInput.setValue('');
+    this.draftCourse = courseId;
+    this.skills.reset();
     const ticket = ++this.version;
     this.documentVersion++;
     this.selection.clear(); this.overview.clear(); this.studyPlan.clear();
@@ -155,6 +165,7 @@ export class Workspace {
     $('translation-toggle').disabled = !state.course;
     $('delete-document').textContent = state.folder ? '从课程隐藏' : '删除';
     $('delete-document').disabled = !state.document || (!state.folder && !ready);
+    this.menu.setAvailable(Boolean(state.course));
     const canChat = Boolean(state.course && (!state.folder || state.folder.online || state.offlineSnapshot) && (!state.document || ready || state.folder));
     $('question').disabled = !canChat;
     $('send').disabled = !canChat || this.chatRun.busy;
@@ -193,14 +204,17 @@ export class Workspace {
     this.send('ask', '学习任务：' + task.title, null, task.id);
     return true;
   }
-  async send(action, question = '', selection = undefined, studyTaskId = null) {
+  async send(action, question = '', selection = undefined, studyTaskId = null, selected = null) {
     if (!state.course || (state.folder && !state.folder.online && !state.offlineSnapshot) || this.chatRun.busy) return;
     if (!studyTaskId && state.document && !state.reader?.ready && (!state.folder || action !== 'ask')) return;
     if (action === 'ask' && !question.trim()) return notify('请输入问题。', true);
     const courseId = state.course.id;
     const location = selection !== undefined ? selection : (state.document && state.reader?.ready ? {...state.reader.getVisibleLocation(), document_id: state.document.id, revision: state.document.revision, selected_text: ''} : null);
     const input = $('question').value;
+    const manual = action === 'ask' && !studyTaskId;
+    const chosen = selected ?? (manual ? this.skills.selected : []);
     const prompt = node('article', 'message user');
+    if (chosen.length) prompt.append(tags(chosen));
     prompt.append(node('div', 'message-body', question || (action === 'summary' ? '总结当前页' : '课程问题')));
     const article = node('article', 'message assistant');
     const progress = node('div', 'muted', '正在生成…'), body = node('div', 'message-body', '');
@@ -217,11 +231,13 @@ export class Workspace {
       messages.scrollTop = messages.scrollHeight;
     };
     const run = this.chatRun.start(courseId, location, {action, question, persist: true, mode: state.agentMode, offline_snapshot: state.offlineSnapshot,
+      ...(chosen.length ? {skill_ids: chosen.map(s => s.id)} : {}),
       ...(studyTaskId ? {study_task_id: studyTaskId} : {})}, event => {
       if (event.type === 'delta') {
         replyText += event.data.text;
         renderTimer ??= setTimeout(paintReply, 80);
       }
+      if (event.type === 'skill' && event.data.source === 'auto') article.append(tags([event.data]));
       if (event.type === 'tool') progress.textContent = '正在调用：' + event.data.name;
       if (event.type === 'start' && studyTaskId) this.studyPlan.refresh();
       if (event.type === 'start') progress.textContent = event.data.material_notice || (event.data.mode === 'demo' ? '演示模式，未连接 AI' : '正在生成…');
@@ -232,7 +248,9 @@ export class Workspace {
       await run.result;
       if (run.accepts()) {
         await this.conversation.refreshHistory();
-        if (!studyTaskId && run.accepts() && $('question').value === input) this.composerInput.setValue('');
+        if (manual && run.accepts() && $('question').value === input && chosen === this.skills.selected) {
+          this.composerInput.setValue(''); this.skills.reset();
+        }
       }
     } catch (error) {
       if (!run.owns()) return;
@@ -244,7 +262,7 @@ export class Workspace {
         retry.onclick = () => {
           if (this.chatRun.busy) return;
           prompt.remove(); article.remove();
-          this.send(action, question, location, studyTaskId);
+          this.send(action, question, location, studyTaskId, chosen);
         };
         article.append(retry);
       }
@@ -271,6 +289,7 @@ export class Workspace {
     } catch (error) { notify(error.message, true); if (ticket === this.version && state.course?.id === doc.course_id) await this.loadDocument(doc.id); }
   }
   async leave() {
+    this.menu.reset(); this.menu.setAvailable(false); this.skills.reset();
     this.chatRun.reset();
     const ticket = ++this.version; this.documentVersion++;
     this.selection.clear(); this.conversation.clear(); this.overview.clear(); this.studyPlan.clear();

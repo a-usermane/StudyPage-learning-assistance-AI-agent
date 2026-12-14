@@ -43,6 +43,7 @@ class BrowserGateway(TestGateway):
         return MarkdownTestModel(slow=self.slow)
 
 
+os.environ['STUDY_API_KEY'] = 'test-only'
 folder_fixture = os.environ.get('STUDY_TEST_PICK_FOLDER')
 if folder_fixture:
     from backend.config import Settings

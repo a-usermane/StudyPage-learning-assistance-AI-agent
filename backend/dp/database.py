@@ -12,7 +12,7 @@ from backend.dp.indexing import index_document
 from backend.domain.text_operations import SourceText
 from backend.domain.models import StudyError, default_category, new_id, now
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 SCHEMA = """
 CREATE TABLE courses (
  id TEXT PRIMARY KEY, name TEXT NOT NULL, status TEXT NOT NULL CHECK(status IN ('pending','ready')), created_at TEXT NOT NULL);
@@ -74,7 +74,7 @@ def initialize(data_dir):
     fresh = not target.exists() and not (data_dir / 'library.db').exists() and not manifest_path.exists()
     if target.exists():
         with connection(target) as db:
-            if db.execute("PRAGMA user_version").fetchone()[0] not in {1, 2, 3, 4, 5, SCHEMA_VERSION}:
+            if db.execute("PRAGMA user_version").fetchone()[0] not in {1, 2, 3, 4, 5, 6, SCHEMA_VERSION}:
                 raise RuntimeError("数据库版本不兼容；请保留数据并检查程序版本。")
         if marker.exists() and manifest_path.exists():
             _archive_legacy(data_dir, backup)
@@ -97,6 +97,8 @@ def initialize(data_dir):
     migrate_study_plans(target, data_dir, fresh)
     from backend.dp.folder_storage import migrate_folders
     migrate_folders(target, data_dir, fresh)
+    from backend.dp.agent_storage import migrate_skill_history
+    migrate_skill_history(target, data_dir, fresh)
     with connection(target) as db:
         db.execute("PRAGMA journal_mode=WAL")
         db.execute("DELETE FROM courses WHERE status='pending' AND NOT EXISTS (SELECT 1 FROM documents WHERE course_id=courses.id)")
@@ -290,6 +292,7 @@ class SQLiteLibraryRepository:
             for message in messages:
                 metadata = db.execute("SELECT * FROM agent_messages WHERE message_id=?", (message["id"],)).fetchone()
                 message["source"] = self._visible_source(db,json.loads(message.pop("source_json", "null")))
+                message["skills"] = json.loads(metadata["skills"]) if metadata else []
                 message["mode"] = metadata["mode"] if metadata else "demo"
                 message["citations"] = json.loads(metadata["citations"]) if metadata else []
                 message['citations'] = [self._visible_source(db, citation) for citation in message['citations']]

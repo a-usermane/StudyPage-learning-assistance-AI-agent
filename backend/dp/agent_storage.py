@@ -40,6 +40,22 @@ def _backup(source, target):
     staged.replace(target)
 
 
+def migrate_skill_history(path, data_dir, fresh):
+    with connection(path) as db:
+        if db.execute("PRAGMA user_version").fetchone()[0] >= 7:
+            return
+    if not fresh:
+        backup = data_dir / "backups/skills-v7/library.db"
+        backup.parent.mkdir(parents=True, exist_ok=True)
+        _backup(path, backup)
+    with connection(path) as db:
+        db.execute("BEGIN IMMEDIATE")
+        for table in ("agent_messages", "agent_results"):
+            if "skills" not in {row["name"] for row in db.execute(f"PRAGMA table_info({table})")}:
+                db.execute(f"ALTER TABLE {table} ADD COLUMN skills TEXT NOT NULL DEFAULT '[]'")
+        db.execute("PRAGMA user_version=7")
+
+
 def migrate_agent_sessions(path, data_dir):
     """Preserve old session data; publishing the schema and copies is one transaction."""
     with connection(path) as db:
@@ -115,23 +131,26 @@ class SQLiteAgentStore:
             )
 
     @staticmethod
-    def _write_messages(db, messages, mode, citations):
+    def _write_messages(db, messages, mode, citations, skills=()):
         encoded = json.dumps(citations, ensure_ascii=False)
         for message in messages:
             record = asdict(message)
             db.execute(f"INSERT INTO messages({','.join(record)}) VALUES ({','.join('?' for _ in record)})", tuple(record.values()))
-            db.execute("INSERT INTO agent_messages VALUES (?,?,?)", (message.id, mode, encoded))
+            source = "manual" if message.role == "user" else "auto"
+            tags = [s for s in skills if s["source"] == source]
+            db.execute("INSERT INTO agent_messages(message_id,mode,citations,skills) VALUES (?,?,?,?)",
+                       (message.id, mode, encoded, json.dumps(tags, ensure_ascii=False)))
 
     def complete(self, reply, messages, session):
         with connection(self.path) as db:
-            self._write_messages(db, messages, reply.mode, reply.citations)
+            self._write_messages(db, messages, reply.mode, reply.citations, reply.skills)
             db.execute(
                 """INSERT INTO agent_results
-                   (run_id,course_id,message_id,mode,content,question,action,source,citations,version,transferred)
-                   VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+                   (run_id,course_id,message_id,mode,content,question,action,source,citations,version,transferred,skills)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (reply.run_id, reply.course_id, messages[-1].id if messages else None, reply.mode,
                  reply.content, reply.question, reply.action, json.dumps(reply.source, ensure_ascii=False),
-                 json.dumps(reply.citations, ensure_ascii=False), reply.version, int(bool(messages))),
+                 json.dumps(reply.citations, ensure_ascii=False), reply.version, int(bool(messages)), json.dumps(reply.skills, ensure_ascii=False)),
             )
             if session is not None:
                 self._write_session(db, reply.course_id, session)
@@ -144,7 +163,7 @@ class SQLiteAgentStore:
             return None
         return StoredReply(
             row["run_id"], row["course_id"], row["mode"], row["content"], row["question"], row["action"],
-            json.loads(row["source"] or "null"), json.loads(row["citations"]), row["version"], bool(row["transferred"]),
+            json.loads(row["source"] or "null"), json.loads(row["citations"]), row["version"], bool(row["transferred"]), tuple(json.loads(row["skills"])),
         )
 
     def transfer(self, reply, messages, session):
@@ -156,6 +175,6 @@ class SQLiteAgentStore:
             ).rowcount
             if not changed:
                 return
-            self._write_messages(db, messages, reply.mode, reply.citations)
+            self._write_messages(db, messages, reply.mode, reply.citations, reply.skills)
             if session is not None:
                 self._write_session(db, reply.course_id, session)

@@ -1,0 +1,65 @@
+/* Composer choices and message metadata stay outside selectable message bodies. */
+.skill-tags {display:flex; flex-wrap:wrap; gap:5px; min-width:0; max-width:100%; margin:6px 0;}
+.skill-tags:empty {display:none;}
+#composer-skills .skill-tags {margin:0 0 7px; max-height:55px; overflow:auto;}
+.skill-tag {display:inline-flex; align-items:center; min-width:0; max-width:100%; height:25px; gap:7px; font-size:12px;
+  padding:3px 8px; border:0; background:#eaf0ee; color:#3c554d; border-radius:8px;}
+.skill-tag span:first-child {overflow:hidden; text-overflow:ellipsis; white-space:nowrap;}
+.message.user .skill-tags {justify-content:flex-end;}
+.message.assistant .skill-tag {color:var(--muted); background:var(--paper);}
+.skill-tag:hover {background:#dce8e3;}
+#skill-options:not([hidden]) {display:block; padding:6px; overflow:auto; max-height:min(300px,40dvh);}
+.skill-choice {display:flex; align-items:center; gap:9px; width:100%; text-align:left; padding:9px; border:0; background:transparent;}
+.skill-choice > span:nth-child(2) {flex:1; min-width:0;}
+.skill-choice strong, .skill-choice small {display:block; overflow:hidden; white-space:nowrap; text-overflow:ellipsis;}
+.skill-choice strong {font-weight:550;}
+.skill-choice small {margin-top:3px; color:var(--muted); font-size:12px;}
+.skill-choice[aria-selected=true], .skill-choice[aria-pressed=true], .skill-choice:hover {background:#edf3f0;}
+.skill-choice > span:last-child {color:var(--accent); font-size:12px;}
+#composer-tools-panel {padding:6px 9px 12px;}
+#composer-tools-panel p {align-items:center; overflow-wrap:anywhere;}
+#composer-tools-panel p strong {font-weight:550;}
+#composer-tools-panel p small {flex-shrink:0;}
+#composer-tools-panel a {color:var(--accent); text-decoration:none; font-size:12px;}
+#composer-tools-panel .skill-choice + p {border-top:1px solid var(--line); padding-top:10px;}
+
+.extension-heading, .extension-toolbar, .extension-footer, .extension-controls {
+  display:flex; flex-wrap:wrap; align-items:center; gap:8px; max-width:760px;}
+.extension-heading {justify-content:space-between;}
+.extension-toolbar input {flex:1; min-width:120px;}
+.extension-toolbar input, .extension-dialog :is(input,textarea,select), .extension-row select {
+  padding:9px 11px; border:1px solid #dce5e2; background:white; color:var(--ink); border-radius:9px; min-width:0; max-width:100%;}
+.extension-row {display:flex; align-items:center; gap:14px; padding:17px 0; border-bottom:1px solid var(--line); overflow-wrap:anywhere;}
+.extension-row > :first-child {flex:1; min-width:0; display:grid; gap:5px; line-height:1.6;}
+.extension-row strong {font-size:15px; font-weight:550;}
+.extension-row small, .extension-body small, .skill-info small {color:var(--muted); font-size:12px;}
+.extension-row span {font-size:13px; color:#59635f;}
+.extension-row .extension-link {background:transparent; border:0; padding:7px 9px; text-align:left;}
+.extension-row .extension-link:hover {background:var(--paper);}
+.extension-controls {flex-shrink:0;}
+.extension-dialog, .skill-info {width:min(650px,94vw); max-height:90dvh; padding:0; border:1px solid var(--line);
+  border-radius:17px; box-shadow:0 16px 54px #28372f24; color:var(--ink); overflow-wrap:anywhere;}
+.skill-info {padding:24px; width:min(410px,92vw);}
+.skill-info button {display:block; margin:16px 0 0 auto;}
+.extension-dialog[open] {display:flex; flex-direction:column;}
+.extension-dialog .extension-heading, .extension-footer {padding:14px 22px; flex-shrink:0; border-bottom:1px solid var(--line);}
+.extension-dialog h2 {margin:0; font-size:17px; font-weight:550;}
+.extension-body {padding:18px 22px; overflow:auto; min-height:0; overscroll-behavior:contain;}
+.extension-body .field {display:grid; gap:7px; margin:0 0 16px; color:var(--ink); font-size:13px;}
+.extension-body textarea {resize:vertical; line-height:1.7;}
+.extension-body pre {white-space:pre-wrap; overflow-wrap:anywhere; font:13px/1.7 Consolas,monospace;}
+.extension-body details, .reference-editor {padding:13px; border-radius:10px; background:var(--paper); margin:10px 0;}
+.extension-body summary {cursor:pointer;}
+.extension-body p {margin:0 0 12px; font-size:13px;}
+.extension-footer {justify-content:flex-end; border-top:1px solid var(--line); border-bottom:0;}
+.extension-footer .danger {margin-right:auto;}
+.extension-error:not(:empty) {color:#a54331; font-size:13px; padding:6px 20px; margin:0;}
+.extension-error:empty {display:none;}
+.extension-source {display:block; width:100%; margin:5px 0; overflow-wrap:anywhere; text-align:left;}
+@media(max-width:650px) {
+  #extensions-page {padding:24px 16px;}
+  .extension-row {flex-direction:column; align-items:stretch; gap:6px;}
+  .extension-row select {align-self:flex-start;}
+  .extension-toolbar input {flex-basis:100%;}
+  .extension-body, .extension-dialog .extension-heading, .extension-footer {padding:12px;}
+}

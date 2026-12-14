@@ -1,7 +1,6 @@
 import {$, node, notify, locationLabel} from '../shared/dom.js';
 import {api, post, coursePath} from '../services/client.js';
 import {state} from '../state/store.js';
-import {ComposerPlanMenu} from './composer-plan-menu.js';
 
 const generating = run => ['queued', 'running'].includes(run?.status);
 const priority = {high: '高', medium: '中', low: '低'};
@@ -13,11 +12,11 @@ function button(label, action, className = 'quiet') {
 }
 
 export class StudyPlan {
-  constructor({startTask, navigate}) {
+  constructor({startTask, navigate, closeMenu}) {
     this.startTask = startTask; this.navigate = navigate;
     this.entry = $('study-plan-open'); this.dialog = $('study-plan-dialog');
     this.supplement = $('study-plan-supplement');
-    this.menu = new ComposerPlanMenu(() => this.refresh());
+    this.closeMenu = closeMenu;
     this.entry.onclick = () => this.open();
     const refreshPreview = () => { if (!this.timer && !this.busy && this.courseId) this.refresh(); };
     this.entry.addEventListener('pointerenter', refreshPreview);
@@ -47,7 +46,6 @@ export class StudyPlan {
     this.courseId = this.value = this.overview = null;
     this.busy = false; this.loadedSupplement = this.supplement.value = '';
     this.supplementVersion = 0; this.error = '';
-    this.menu.reset();
     if (this.dialog.open) this.dialog.close();
     this.render();
   }
@@ -85,7 +83,7 @@ export class StudyPlan {
   }
   open() {
     if (!this.courseId) return;
-    this.menu.close();
+    this.closeMenu();
     if (!this.dialog.open) this.dialog.showModal();
     this.refresh(); this.refreshOverview();
   }
@@ -119,7 +117,7 @@ export class StudyPlan {
   begin(task) {
     if (!task) return;
     if (!this.startTask(task)) return;
-    this.menu.close();
+    this.closeMenu();
     if (this.dialog.open) this.dialog.close();
   }
   renderControls() {
@@ -138,7 +136,6 @@ export class StudyPlan {
   render() {
     const value = this.value, progress = value?.progress, active = value?.active;
     this.entry.disabled = !this.courseId;
-    this.menu.setAvailable(Boolean(this.courseId));
     const fallback = this.error || (this.courseId && !value ? '正在读取学习计划…' : '尚未生成计划');
     const totals = active ? ('已完成 ' + progress.completed + ' / ' + progress.total + ' 项（' + progress.percent + '%）') : fallback;
     $('study-plan-mini-text').textContent = totals;

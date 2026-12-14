@@ -8,6 +8,8 @@ import {Shell} from './components/shell.js';
 import {FolderCourseDialog} from './components/folder-course.js';
 import {UploadDialog} from './components/uploads.js';
 import {installAgentSettings, refreshAgentStatus} from './services/agent-settings.js';
+import {installExtensions, showExtensions} from './pages/extensions.js';
+import {refreshExtensions} from './services/extensions.js';
 import {installSettingsNavigation, showSettings} from './pages/settings.js';
 
 const openCourse = id => { location.hash = '#/courses/' + encodeURIComponent(id); };
@@ -60,10 +62,13 @@ async function route() {
       shell.renderCourses(openCourse, match[1]);
       shell.updateCommands();
     } else {
+      const fromCourse = state.course?.id;
       await workspace.leave();
       if (ticket !== routeVersion) return;
       const settings = hash.match(/^#\/settings(?:\/(prompts))?$/);
-      shell.showPage(settings ? 'settings' : 'home');
+      const ext = hash.match(/^#\/extensions\/(skills|mcp)$/);
+      shell.showPage(ext ? 'extensions' : settings ? 'settings' : 'home');
+      if (ext) await showExtensions(ext[1], fromCourse);
       if (settings) showSettings(settings[1] || 'general');
       shell.renderCourses(openCourse, null);
     }
@@ -77,9 +82,11 @@ async function route() {
 window.addEventListener('hashchange', route);
 (async () => {
   try {
+    installExtensions();
     installAgentSettings();
     installSettingsNavigation();
     await refreshAgentStatus();
+    await refreshExtensions().catch(error => notify(error.message, true));
     const health = await api('/api/health');
     state.uploadLimit = health.upload_limit;
     await refreshCourses();

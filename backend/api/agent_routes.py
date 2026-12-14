@@ -25,6 +25,7 @@ class RunRequest(BaseModel):
     study_task_id: str | None = Field(default=None,min_length=1,max_length=64)
     persist: bool = True
     offline_snapshot: bool = False
+    skill_ids: tuple[str, ...] = Field(default=(), max_length=128)
     mode: Literal["demo","live"] | None = None
 
 @router.get("/agent/status")
