@@ -1,0 +1,14 @@
+schema_version: 2
+id: learning-check
+name: learning-check
+version: 1.0.0
+author: StudyPage
+description: 根据课程资料出一道自测题，在你作答后给出反馈。
+skills:
+  bundled: [quick-check]
+  references: []
+mcp:
+  bundled: []
+  references: []
+prompts:
+  ask: prompts/ask.md

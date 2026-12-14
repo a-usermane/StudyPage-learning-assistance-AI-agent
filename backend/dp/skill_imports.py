@@ -87,7 +87,7 @@ class GitHubReader:
         except (httpx.HTTPError, ValueError):
             raise StudyError("无法读取 GitHub，请检查网络、公开访问权限或 API 频率限制。") from None
 
-    def discover(self, url):
+    def discover(self, url, *, package=False):
         parsed = urlsplit(url)
         parts = unquote(parsed.path).strip("/").split("/")
         if (parsed.scheme != "https" or parsed.netloc != "github.com" or len(parts) < 2
@@ -99,8 +99,8 @@ class GitHubReader:
             raise StudyError("GitHub 仓库名称无效。")
         tail = parts[3:] or ["HEAD"]
         if parts[2:3] == ["blob"]:
-            if tail[-1] != "SKILL.md":
-                raise StudyError("文件链接必须指向 SKILL.md。")
+            if tail[-1] not in (("plugin.yaml", "SKILL.md") if package else ("SKILL.md",)):
+                raise StudyError("文件链接必须指向受支持的清单。")
             tail.pop()
         if not tail or any(p in ("", ".", "..") for p in tail):
             raise StudyError("GitHub 地址无效。")
@@ -117,6 +117,8 @@ class GitHubReader:
             raise StudyError("GitHub 文件清单不完整，请使用本地导入。")
         prefix = "/".join(tail[end:])
         rows = [r for r in tree["tree"] if r["type"] != "tree"]
+        if package:
+            return repo, sha, prefix + "/" if prefix else "", rows
         roots = [r["path"][:-8] for r in rows if r["path"].split("/")[-1] == "SKILL.md"
                  and (not prefix or r["path"].startswith(prefix + "/"))]
         if prefix and prefix + "/" in roots:

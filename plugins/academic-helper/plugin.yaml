@@ -1,5 +1,6 @@
 id: academic-helper
 version: 1.0.0
+description: 提供课程概念讲解方法和本地专业术语查询工具。
 enabled: true
 skills: [course-concepts]
 mcp: [terminology]

@@ -27,7 +27,7 @@
   display:flex; flex-wrap:wrap; align-items:center; gap:8px; max-width:760px;}
 .extension-heading {justify-content:space-between;}
 .extension-toolbar input {flex:1; min-width:120px;}
-.extension-toolbar input, .extension-dialog :is(input,textarea,select), .extension-row select {
+.extension-toolbar input, .extension-dialog :is(input,textarea), .skill-mode {
   padding:9px 11px; border:1px solid #dce5e2; background:white; color:var(--ink); border-radius:9px; min-width:0; max-width:100%;}
 .extension-row {display:flex; align-items:center; gap:14px; padding:17px 0; border-bottom:1px solid var(--line); overflow-wrap:anywhere;}
 .extension-row > :first-child {flex:1; min-width:0; display:grid; gap:5px; line-height:1.6;}
@@ -36,7 +36,50 @@
 .extension-row span {font-size:13px; color:#59635f;}
 .extension-row .extension-link {background:transparent; border:0; padding:7px 9px; text-align:left;}
 .extension-row .extension-link:hover {background:var(--paper);}
+.extension-link .skill-title {display:flex; min-width:0; align-items:baseline; gap:10px; color:var(--ink);}
+.skill-title strong {flex-shrink:0; max-width:100%; font-size:16px; font-weight:600;}
+.skill-title small {overflow:hidden; text-overflow:ellipsis; white-space:nowrap;}
+.extension-link .skill-description {font-size:14px; line-height:1.6; color:#606c69; white-space:normal;}
+.skill-mode {
+  font-size:13px; line-height:1.5; padding:8px 12px; border-radius:var(--radius-control);
+  background:var(--paper); transition:background 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
+}
+.extension-row .skill-mode {flex:none; width:138px;}
+.skill-mode:hover:enabled {background:#f0f5f3; border-color:#c3d3cc; cursor:pointer;}
+.skill-mode:disabled {opacity:.6; cursor:wait;}
+@supports (appearance:base-select) {
+  .skill-mode, .skill-mode::picker(select) {appearance:base-select;}
+  .skill-mode {align-items:center; justify-content:space-between;}
+  .skill-mode:open {background:white; border-color:#91afa4; box-shadow:0 0 0 3px #416e6310;}
+  .skill-mode::picker-icon {
+    content:""; width:7px; height:7px; margin:0 3px 3px 10px; border:solid var(--accent);
+    border-width:0 1.5px 1.5px 0; transform:rotate(45deg); transition:transform 160ms var(--ease);
+  }
+  .skill-mode:open::picker-icon {transform:translateY(3px) rotate(225deg);}
+  .skill-mode::picker(select) {
+    margin-block:5px; padding:4px; border:1px solid #dce5e2; border-radius:12px;
+    background:var(--surface); color:var(--ink); box-shadow:0 6px 22px #263f371a;
+  }
+  .skill-mode option {padding:8px; border-radius:8px; gap:6px; cursor:pointer; font:inherit;}
+  .skill-mode option:checked {background:#e8f1ed; color:#325e51; font-weight:550;}
+  .skill-mode option:is(:hover,:focus-visible) {background:#f0f5f3; outline:none;}
+  .skill-mode option::checkmark {order:1; margin-inline-start:auto; color:var(--accent);}
+}
 .extension-controls {flex-shrink:0;}
+.mcp-title {display:flex; flex-wrap:wrap; align-items:baseline; gap:2px 10px;}
+.mcp-title strong {font-size:16px; font-weight:600;}
+.mcp-tools {display:grid; gap:7px; list-style:none; margin:4px 0 0 4px; padding:0 0 0 14px; border-left:2px solid var(--line);}
+.mcp-tool {display:flex; align-items:center; gap:10px;}
+.mcp-tool .mcp-tool-name {font-size:14px; color:#495654; min-width:0;}
+.mcp-tool .mcp-status {
+  flex:none; white-space:nowrap; border-radius:20px; padding:1px 8px; font-size:12px;
+  color:#59635f; background:#f0f3f3;
+}
+.mcp-status[data-state=available] {color:#316750; background:#e8f4ed;}
+.mcp-status[data-state=testing] {color:#356781; background:#edf5fa;}
+.mcp-status:is([data-state=error],[data-state=missing]) {color:#a54331; background:#fff0eb;}
+.mcp-service .extension-error {color:#a54331; padding:2px 0 0 20px;}
+#extension-mcp .mcp-hint {font-size:12px; color:var(--muted); margin:18px 0;}
 .extension-dialog, .skill-info {width:min(650px,94vw); max-height:90dvh; padding:0; border:1px solid var(--line);
   border-radius:17px; box-shadow:0 16px 54px #28372f24; color:var(--ink); overflow-wrap:anywhere;}
 .skill-info {padding:24px; width:min(410px,92vw);}
@@ -59,7 +102,7 @@
 @media(max-width:650px) {
   #extensions-page {padding:24px 16px;}
   .extension-row {flex-direction:column; align-items:stretch; gap:6px;}
-  .extension-row select {align-self:flex-start;}
+  .extension-row .skill-mode {align-self:flex-start; margin-left:9px;}
   .extension-toolbar input {flex-basis:100%;}
   .extension-body, .extension-dialog .extension-heading, .extension-footer {padding:12px;}
 }

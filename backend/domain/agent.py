@@ -57,6 +57,9 @@ class ConfigSnapshot:
     skills: dict
     mcp: dict
     plugins: tuple
+    plugin_docs: dict = field(default_factory=dict)
+    supplements: dict = field(default_factory=dict)
+    originals: dict = field(default_factory=dict)
 
 class CourseToolAccess(Protocol):
     allowed: set[str]

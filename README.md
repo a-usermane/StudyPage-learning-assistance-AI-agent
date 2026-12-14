@@ -35,7 +35,7 @@ Set-Location D:\note
 
 标签上的 × 可以移除选择；空输入时按退格移除最后一项。用户消息上方为手动选择，回复下方的「已加载」表示 Agent 确实读取了自动 Skill。点标签查看当时的描述和版本。自动加载不等于模型一定按该方法作答。
 
-在侧栏「扩展管理」新建、导入、编辑 Skill，或者进入 MCP 页启停并测试已配置的服务。新建和导入默认仅手动。详细规则与文件格式见 [AGENT.md](AGENT.md#skillmcp-和插件)。
+在侧栏「扩展管理」管理 Skill、MCP 和插件。插件支持本地文件夹、ZIP 和公开 GitHub 导入，也可直接新建、编辑和导出。快速体验：导入 [learning-check](examples/plugins/learning-check) 文件夹并启用，再在主对话中输入 `\quick-check`。详见 [插件使用与开发](PLUGINS.md) 和 [Agent 说明](AGENT.md#skillmcp-和插件)。
 
 ## 学习进度
 

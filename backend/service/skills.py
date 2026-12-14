@@ -57,6 +57,10 @@ class SkillManagementService:
             elif not current:
                 raise StudyError("找不到 Skill。", 404)
             builtin = current and current["builtin"]
+            if current and current["origin"].startswith("plugin:") and (operation != 'edit' or content is not None):
+                raise StudyError('请在所属插件中编辑或移除该 Skill。', 409)
+            if operation == 'delete' and any(name in p.get('skill_refs', []) for p in self.registry.snapshot().plugins):
+                raise StudyError('该 Skill 被插件引用，请先解除依赖。', 409)
             if operation in {"restore", "delete"}:
                 if (operation == "restore") != builtin:
                     raise StudyError("内置 Skill 只能还原，自定义 Skill 只能删除。")
@@ -88,6 +92,9 @@ class MCPManagementService:
         snapshot = self.registry.snapshot()
         return {"version": snapshot.version, "servers": [
             {"id": name, **{k: item[k] for k in ("transport", "owners", "enabled", "available", "tools")},
+             "plugin":item.get("plugin"), "local_name":item.get("local_name"),
+             "authorized":item.get("authorized", True), "approved":item.get("approved", item["tools"]),
+             "needs_token":item.get('auth')=='bearer' and not item.get('credential'),
              "connection": self.connections.status(name, item) if item["enabled"] else {"state": "disabled"}}
             for name, item in snapshot.mcp.items()
         ]}
@@ -97,6 +104,9 @@ class MCPManagementService:
             server = self.registry.snapshot().mcp.get(name)
             if not server or not server["available"]:
                 raise StudyError("服务不存在或所属插件已停用。", 409)
+            if enabled and server.get('plugin') and (not server['authorized'] or
+                    (server.get('auth')=='bearer' and not server['credential'])):
+                raise StudyError('请先授权并配置服务凭据。',409)
             prefs["mcp"][name] = enabled
             return None, None
         self.registry.change_extensions(version, update)

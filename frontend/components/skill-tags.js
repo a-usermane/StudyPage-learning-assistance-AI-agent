@@ -18,7 +18,7 @@ export function tags(skills, remove) {
         close.onclick = () => dialog.close();
         dialog.onclose = () => dialog.remove();
         dialog.append(node('strong', '', skill.id), node('p', '', skill.description),
-          node('small', '', '版本 ' + skill.version.slice(0, 12)), close);
+          node('small', '', '版本 ' + skill.version.slice(0, 12) + (skill.owners?.length ? ' · ' + skill.owners.join('、') : '')), close);
         document.body.append(dialog); dialog.showModal();
       };
     }

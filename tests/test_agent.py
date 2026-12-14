@@ -244,6 +244,32 @@ class AgentTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(events[-1].type, 'error')
         self.assertIn('Skill', events[-1].data['detail'])
 
+    async def test_plugin_prompts_are_per_run_and_not_replayed(self):
+        from backend.service.plugins import PluginManagementService
+        from backend.dp.plugin_packages import export_zip
+        registry = LocalProfileRegistry(ROOT,extension_dir=self.root/'local-plugins')
+        self.learning.registry = registry
+        plugins = PluginManagementService(registry,export_zip)
+        plugins.update(registry.snapshot().version,'create','math',
+                       data={'id':'math','version':'1.0.0','prompts':{'ask':'ONLY_THIS_RUN_RULE'}})
+        plugins.update(registry.snapshot().version,'toggle','math',enabled=True)
+        calls = []
+        original = TestModel.answer
+        def inspect(model,messages):
+            calls.append(str([m.content for m in messages]))
+            return original(model,messages)
+        with patch.object(TestModel,'answer',inspect):
+            _,events = await self.collect(self.request())
+            self.assertEqual(events[-1].type,'done')
+            self.assertTrue(calls and all(m.count('ONLY_THIS_RUN_RULE')==1 for m in calls))
+            calls.clear()
+            _,events = await self.collect(self.request(action='translate',selected_text='Gradient descent'))
+            self.assertEqual(events[-1].type,'done')
+            plugins.update(registry.snapshot().version,'toggle','math',enabled=False)
+            _,events = await self.collect(self.request())
+            self.assertEqual(events[-1].type,'done')
+            self.assertTrue(calls and all('ONLY_THIS_RUN_RULE' not in m for m in calls))
+
     async def test_config_reload_atomic_plugin_switch_and_secret_hidden(self):
         for name in ('config','prompts','skills','plugins'):
             shutil.copytree(ROOT/name,self.root/name)

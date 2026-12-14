@@ -3,8 +3,10 @@ export async function api(path, options = {}) {
   const data = await response.json().catch(() => null);
   if (!response.ok) {
     const detail = data?.detail;
-    throw new Error(typeof detail === 'string' ? detail : response.status === 422
+    const error = new Error(typeof detail === 'string' ? detail : response.status === 422
       ? '输入格式或字符长度无效，请检查后重试。' : `请求失败（${response.status}）`);
+    error.status = response.status;
+    throw error;
   }
   return data;
 }

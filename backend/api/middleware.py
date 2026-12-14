@@ -11,7 +11,8 @@ class UploadBodyLimit:
                      and scope.get("path", "").startswith("/api/courses/")
                      and scope["path"].endswith("/documents"))
         extension_write = (scope["type"] == "http" and scope.get("method") in ("POST", "PUT")
-                           and scope["path"].startswith(("/api/agent/skill-imports/", "/api/agent/skills")))
+                           and scope["path"].startswith(("/api/agent/skill-imports/", "/api/agent/skills",
+                                                         "/api/agent/plugin", "/api/agent/mcp/")))
         if not (is_upload or extension_write):
             return await self.app(scope, receive, send)
         total_limit = 12 * 1024 * 1024 if extension_write else self.limit + 1024 * 1024

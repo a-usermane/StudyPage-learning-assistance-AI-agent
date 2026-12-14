@@ -69,7 +69,7 @@ export class CourseOverview {
     this.label(suffix, Boolean(suffix));
     const run = value.run;
     $('overview-status').textContent = [run ? `${statusNames[run.status] || run.status}：${run.detail}` : '尚未生成，可编辑或使用模型生成。',
-      value.stale ? '资料已变化，建议更新；现有概况继续作为弱背景。' : '',
+      value.stale ? '资料或生成规则已变化，建议更新；现有概况继续作为弱背景。' : '',
       value.origin === 'manual' ? '当前为人工编辑版本。' : '',
       value.updated_at ? '上次保存：' + new Date(value.updated_at).toLocaleString() : ''].filter(Boolean).join('\n');
     const coverage = run?.coverage?.total_pages !== undefined ? run.coverage : value.coverage;

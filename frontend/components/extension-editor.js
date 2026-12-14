@@ -15,7 +15,7 @@ export function button(title, action, style = 'quiet') {
 }
 
 export function modeSelect(value) {
-  const select = node('select');
+  const select = node('select', 'skill-mode');
   select.setAttribute('aria-label', '调用模式');
   for (const [id, text] of [['auto', '自动＋手动'], ['manual', '仅手动'], ['off', '停用']]) {
     const option = node('option', '', text); option.value = id; select.append(option);
@@ -24,7 +24,7 @@ export function modeSelect(value) {
   return select;
 }
 
-function field(container, title, value, max, rows = 0) {
+export function field(container, title, value, max, rows = 0) {
   const wrap = node('label', 'field', title);
   const el = node(rows ? 'textarea' : 'input');
   if (rows) el.rows = rows;
@@ -35,7 +35,8 @@ function field(container, title, value, max, rows = 0) {
   return el;
 }
 
-function modal(title) {
+export function modal(title) {
+  const routeHash = location.hash;
   const dialog = node('dialog', 'extension-dialog');
   const head = node('div', 'extension-heading');
   const body = node('div', 'extension-body'), footer = node('div', 'extension-footer');
@@ -48,7 +49,7 @@ function modal(title) {
   const route = event => {
     if (canClose()) return dialog.close();
     event.stopImmediatePropagation();
-    history.replaceState(null, '', '#/extensions/skills');
+    history.replaceState(null, '', routeHash);
   };
   const mark = () => { dirty = true; };
   window.addEventListener('beforeunload', beforeUnload);

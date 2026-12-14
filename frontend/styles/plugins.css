@@ -1,0 +1,44 @@
+.resource-link {display:block; border:none; background:none; padding:0; text-align:left; overflow-wrap:anywhere; color:inherit;}
+.resource-link:hover {background:none;}
+.extension-row .extension-link {cursor:pointer; border-radius:var(--radius-control);}
+.plugin-link,.plugin-supplements a {color:var(--accent); text-decoration:none; font-size:13px;}
+small .plugin-link {font-size:inherit; color:inherit;}
+.plugin-link:hover,.plugin-supplements a:hover {text-decoration:underline;}
+.plugin-toggle {display:inline-flex; align-items:center; gap:10px; background:none; border:none; color:var(--muted); font-size:13px; white-space:nowrap;}
+.plugin-toggle::after {content:""; width:33px; height:19px; border-radius:12px; background:radial-gradient(circle at 9.5px center,white 6px,transparent 7px),#b7c2c0;}
+.plugin-toggle[aria-checked=true] {color:var(--accent);}
+.plugin-toggle[aria-checked=true]::after {background:radial-gradient(circle at 23.5px center,white 6px,transparent 7px),var(--accent);}
+.plugin-head,.plugin-tabs,.plugin-actions,.plugin-check {display:flex; align-items:center; flex-wrap:wrap; gap:6px;}
+.plugin-head {justify-content:space-between; margin-top:18px; overflow-wrap:anywhere;}
+.plugin-head strong {font-size:19px;}
+.plugin-head small {color:var(--muted);}
+.plugin-tabs {margin:18px 0; gap:3px; border-bottom:1px solid var(--line);}
+.plugin-tabs .quiet {font-size:13px; color:#677574; border-radius:8px 8px 0 0; padding:9px 13px;}
+.plugin-tabs [aria-pressed=true] {background:#edf4f2; color:var(--accent); font-weight:600; box-shadow:inset 0 -2px var(--accent);}
+.plugin-detail {font-size:14px; overflow-wrap:anywhere; line-height:1.65;}
+.plugin-line {display:grid; grid-template-columns:minmax(90px,22%) minmax(0,1fr); padding:9px 0; gap:10px;}
+.plugin-line small {font-size:13px;}
+.plugin-detail .extension-controls {margin-bottom:18px;}
+.plugin-actions {margin-top:25px; border-top:1px solid var(--line); padding-top:16px; gap:10px;}
+.plugin-actions .primary {margin-left:auto;}
+.plugin-actions .plugin-link {padding:8px;}
+.plugin-box,.plugin-supplements {background:var(--paper); border-radius:10px; padding:13px; margin:12px 0;}
+.plugin-box summary,.plugin-supplements summary {cursor:pointer; font-size:13px; color:var(--accent); overflow-wrap:anywhere;}
+.plugin-box[open] summary,.plugin-supplements[open] summary {margin-bottom:15px;}
+.plugin-detail pre,.plugin-supplements pre {background:var(--paper); font-size:13px; line-height:1.7; font-family:inherit; white-space:pre-wrap; overflow-wrap:anywhere; padding:12px; border-radius:10px;}
+.extension-body .plugin-tabs {margin-top:0;}
+.extension-body .extension-controls .field {margin:0;}
+.plugin-check {flex-wrap:nowrap; gap:9px; font-size:13px; margin:9px 0; cursor:pointer;}
+.plugin-check input {accent-color:var(--accent);}
+.plugin-label {display:block; font-size:14px; margin:20px 0 9px;}
+.extension-row .plugin-warning,.plugin-warning {color:#925722; font-size:13px;}
+.extension-dialog .plugin-warning {background:#fff6ea; padding:12px; border-radius:10px; line-height:1.65;}
+.mcp-status[data-state=denied],.mcp-status[data-state=token] {color:#925722; background:#fff6ea;}
+.mcp-service .extension-controls {flex-shrink:1; justify-content:flex-end;}
+@media(max-width:650px) {
+ .plugin-toggle {align-self:flex-start;}
+ .plugin-tabs .quiet {padding:9px 7px;}
+ .mcp-service .extension-controls {justify-content:flex-start;}
+ .extension-row .skill-title {max-width:100%;}
+ .skill-title .resource-link {max-width:100%; min-width:0; flex:none;}
+}

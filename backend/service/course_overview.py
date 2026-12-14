@@ -1,5 +1,6 @@
 """Course context lifecycle; generated content is weak disambiguation context."""
 import asyncio
+from backend.domain.plugins import changed_stamp, prompt_stamp
 from backend.domain.models import StudyError,new_id,now
 from backend.domain.ports import LibraryRepository
 from backend.domain.agent import ProfileRegistry
@@ -20,7 +21,8 @@ class CourseOverviewService:
             self.validate(row['course_name'],row['fields'],row['main_content'],row['supplement'])
         except (KeyError,TypeError,StudyError):
             raise StudyError('课程概况文件结构或长度无效，请检查本地概况文件。',503) from None
-        return {**row,'stale': bool(row.get('main_content') and row.get('input_fingerprint')!=fingerprint),
+        changed = bool(row.get('prompt_version') and changed_stamp(row['prompt_version'],self.registry.snapshot(),'course_overview'))
+        return {**row,'stale': bool(row.get('main_content') and (changed or row.get('input_fingerprint')!=fingerprint)),
                 'run':self.store.latest(course_id)}
 
     @staticmethod
@@ -36,6 +38,7 @@ class CourseOverviewService:
         # Supplement-only edits do not claim that stale material was reviewed.
         content_changed=any(old.get(k)!=v for k,v in [('course_name',course_name),('fields',fields),('main_content',main_content)])
         value={**old,'course_name':course_name,'fields':fields,'main_content':main_content,'supplement':supplement,'origin':'manual',
+               'prompt_version':None if content_changed else old.get('prompt_version'),
                'input_fingerprint':self.materials.snapshot(course_id).fingerprint if content_changed else old.get('input_fingerprint'),
                'coverage':old.get('coverage',{})}
         self.store.save(course_id,value,expected_version)
@@ -97,7 +100,7 @@ class CourseOverviewService:
                 await self.materials.verify_folder(self.folders, course_id, materials)
                 if self.materials.snapshot(course_id).fingerprint!=fingerprint:raise StudyError('生成期间资料发生变化，请重新生成。',409)
                 self.store.save(course_id,{**result,'supplement':old.get('supplement',''),'origin':'generated','input_fingerprint':fingerprint,
-                        'prompt_version':snapshot.version,'coverage':row['coverage']},old['version'])
+                        'prompt_version':prompt_stamp(snapshot,'course_overview'),'coverage':row['coverage']},old['version'])
                 row.update(status='complete',detail='课程概况已生成。')
         except asyncio.CancelledError:row.update(status='cancelled',detail='生成已停止，保留原概况。')
         except TimeoutError:row.update(status='failed',detail='生成超时，保留原概况，可重试。')

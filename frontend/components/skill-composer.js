@@ -74,12 +74,13 @@ export class SkillComposer {
     }
     panel.append(heading('MCP', 'mcp'));
     for (const server of extensions.servers) {
-      const p = node('p'), info = server.connection.tools || server.tools;
-      p.append(node('span', '', server.id + ' · ' + info.join('、')),
-        node('small', '', !server.enabled ? '已停用' : server.connection.state === 'error' ? '连接失败' : '已启用'));
+      const p = node('p'), info = server.connection.tools || server.approved || server.tools;
+      p.append(node('span', '', (server.local_name||server.id) + (info.length?' · ' + info.join('、'):'')),
+        node('small', '', !server.authorized?'待授权':!server.enabled ? '已停用' : server.connection.state === 'error' ? '连接失败' : '已启用'));
       panel.append(p);
     }
     if (!extensions.servers.length) panel.append(node('p', 'muted', '未配置服务'));
+    panel.append(heading('插件', 'plugins'));
     panel.scrollTop = scroll;
   }
   suggest() {

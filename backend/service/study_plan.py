@@ -1,5 +1,6 @@
 """Course-scoped jobs, publication and task reference assembly."""
 import asyncio
+from backend.domain.plugins import changed_stamp, prompt_stamp
 from collections import defaultdict
 
 from backend.domain.agent import ProfileRegistry
@@ -18,7 +19,12 @@ class StudyPlanService:
 
     def get(self, course_id):
         self.repository.course(course_id)
-        return self.store.read(course_id)
+        result = self.store.read(course_id)
+        for key in ('active', 'draft'):
+            plan = result.get(key)
+            if plan and changed_stamp(plan.get('prompt_version'),self.registry.snapshot(),'study_plan'):
+                (result if key=='active' else plan)['stale'] = True
+        return result
 
     def supplement(self, course_id, text, expected_version):
         self.repository.course(course_id)
@@ -27,6 +33,9 @@ class StudyPlanService:
 
     def publish(self, course_id, draft_id):
         self.repository.course(course_id)
+        draft = self.store.read(course_id).get('draft')
+        if draft and changed_stamp(draft.get('prompt_version'), self.registry.snapshot(), 'study_plan'):
+            raise StudyError('插件提示词已变化，请重新生成学习计划。',409)
         if self.folders:
             with self.folders.hold(course_id):
                 self.folders.evidence(course_id, strict=True)
@@ -96,7 +105,7 @@ class StudyPlanService:
                 await self.materials.verify_folder(self.folders, course_id, materials)
                 draft = dict(id=new_id(), base_id=state["active"]["id"] if state["active"] else None,
                              fingerprint=materials.fingerprint, supplement_version=state["supplement_version"],
-                             prompt_version=snapshot.version, coverage=content.coverage, content=payload)
+                             prompt_version=prompt_stamp(snapshot,'study_plan'), coverage=content.coverage, content=payload)
                 complete = {**row, "status": "complete", "detail": "草稿已生成，请查看后发布。"}
                 self.store.stage(course_id, draft, complete)
                 row.update(complete)

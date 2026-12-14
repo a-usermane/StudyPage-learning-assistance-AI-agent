@@ -7,9 +7,9 @@ import time
 from backend.domain.models import StudyError
 
 
-class SkillImportService:
-    def __init__(self, skills, cache, local, github):
-        self.skills, self.cache, self.local, self.github = skills, cache, local, github
+class PreviewTickets:
+    def __init__(self, cache):
+        self.cache = cache
         self.lock = Lock()
         self.tickets = {}
         self.cache.mkdir(parents=True, exist_ok=True)
@@ -45,6 +45,12 @@ class SkillImportService:
             if row:
                 row[1].unlink(missing_ok=True)
         return {"ok": True}
+
+
+class SkillImportService(PreviewTickets):
+    def __init__(self, skills, cache, local, github):
+        super().__init__(cache)
+        self.skills, self.local, self.github = skills, local, github
 
     def preview(self, files, url, token, root):
         try:

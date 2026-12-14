@@ -1,7 +1,7 @@
 import {$, node, notify} from '../shared/dom.js';
 import {api, post} from './client.js';
 
-const definitions = [
+export const definitions = [
   ['base', '通用系统提示词', '适用于所有功能：回答语言、来源规范和通用规则。'],
   ['ask', '课程问答', '主对话的学习问答与资料检索规则。'],
   ['translate', '翻译', '划词翻译及翻译追问的语言、术语与格式规则。'],
@@ -20,6 +20,14 @@ export async function refreshPromptSettings(discard = false) {
   try {
     const result = await api('/api/agent/prompts');
     for (const editor of editors) {
+      const parts = result.supplements?.[editor.id] || [];
+      editor.supplements.hidden = !parts.length;
+      editor.supplements.replaceChildren(node('summary', '', '插件补充提示词 · ' + parts.length));
+      for (const part of parts) {
+        const link = node('a', '', part.plugin + ' ↗');
+        link.href = '#/extensions/plugins/' + part.plugin;
+        editor.supplements.append(link, node('pre', '', part.content));
+      }
       if (editor.dirty && !discard) continue;
       if (!(editor.id in result.prompts)) { editor.loaded = false; editor.state.textContent = '本地配置未启用此功能'; continue; }
       editor.input.value = result.prompts[editor.id];
@@ -89,7 +97,9 @@ export function installPromptSettings(section) {
       } catch (error) { notify(error.message, true); }
       finally { saving = false; refresh.disabled = false; editors.forEach(e => e.update()); }
     };
-    footer.append(state, save); form.append(label, hint, input, footer); group.append(form);
+    editor.supplements = node('details', 'plugin-supplements');
+    editor.supplements.hidden = true;
+    footer.append(state, save); form.append(label, hint, input, footer, editor.supplements); group.append(form);
     return editor;
   });
   section.append(group);

@@ -66,9 +66,9 @@ async function route() {
       await workspace.leave();
       if (ticket !== routeVersion) return;
       const settings = hash.match(/^#\/settings(?:\/(prompts))?$/);
-      const ext = hash.match(/^#\/extensions\/(skills|mcp)$/);
+      const ext = hash.match(/^#\/extensions\/(skills|mcp|plugins)(?:\/([a-z0-9-]+))?$/);
       shell.showPage(ext ? 'extensions' : settings ? 'settings' : 'home');
-      if (ext) await showExtensions(ext[1], fromCourse);
+      if (ext) await showExtensions(ext[1], fromCourse, ext[2]);
       if (settings) showSettings(settings[1] || 'general');
       shell.renderCourses(openCourse, null);
     }

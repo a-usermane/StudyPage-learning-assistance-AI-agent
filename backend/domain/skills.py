@@ -70,4 +70,5 @@ def create_skill(name, display_name, description, instructions, references, orig
 
 
 def badge(skill, source):
-    return {**{key: skill[key] for key in ("id", "display_name", "description", "version")}, "source": source}
+    return {**{key: skill[key] for key in ("id", "display_name", "description", "version")}, "source": source,
+            "origin":skill.get("origin",""), "owners":skill.get("owners",[])}

@@ -10,6 +10,8 @@ import tempfile
 from threading import RLock
 import yaml
 from dotenv import dotenv_values
+from backend.domain.plugin_resolver import resolve, compose, append_prompts
+from backend.dp.plugin_security import protect
 from backend.dp.extensions import LocalExtensions, apply_preferences
 from backend.domain.models import StudyError
 from backend.domain.agent import ConfigSnapshot
@@ -43,6 +45,12 @@ class LocalProfileRegistry:
     def snapshot(self):
         # Do not expose a live mutable configuration to callers.
         return deepcopy(self.current)
+
+    def default_plugin(self, key):
+        return self.extensions.plugins.discover(self.path('plugins'), {})[key]['doc']
+
+    def read_revision(self, key, entry):
+        return self.extensions.plugins.read(key, entry)
 
     def reload(self):
         with self._lock:
@@ -109,7 +117,7 @@ class LocalProfileRegistry:
 
     def prompt_settings(self):
         with self._lock:
-            return {"version": self.current.version, "prompts": dict(self.current.prompts)}
+            return {"version": self.current.version, "prompts": dict(self.current.originals), "supplements": deepcopy(self.current.supplements)}
 
     def save_prompt(self, prompt_id, content, expected_version):
         """Validate a new snapshot before replacing a registered prompt file."""
@@ -125,9 +133,10 @@ class LocalProfileRegistry:
             if not target.is_relative_to(self.path("prompts")) or target.suffix != ".md":
                 raise StudyError("仅允许编辑 prompts 目录中的 Markdown 提示词。")
             try:
-                if target.read_text(encoding="utf-8") != self.current.prompts[prompt_id]:
+                if target.read_text(encoding="utf-8") != self.current.originals[prompt_id]:
                     raise StudyError("该提示词已在本地文件中修改，请先重载本地配置再重新载入提示词。", 409)
                 candidate = self._load(prompt_overrides={target: content})
+                self._check_budget(candidate)
                 new_relative = "prompts/base.md" if prompt_id == "base" else candidate.profiles[prompt_id]["prompt"]
                 if self.path(new_relative) != target:
                     raise StudyError("提示词配置路径已更改，请先重载本地配置。", 409)
@@ -152,13 +161,21 @@ class LocalProfileRegistry:
             self.last_error = None
             return self.prompt_settings()
 
+    def _check_budget(self, candidate):
+        before = {row['id']:row.get('error') for row in self.current.plugins}
+        for row in candidate.plugins:
+            error = row.get('error','')
+            if '超过上下文预算' in error and error != before.get(row['id']):
+                raise StudyError(error,409)
+        return candidate
+
     def change_extensions(self, version, change):
         with self._lock:
             try:
                 prefs = self.extensions.preferences()
                 if version != self.current.version or self._load(preferences=prefs).version != version:
                     raise StudyError("配置已更改，请重新载入再保存。", 409)
-                self.current = self.extensions.commit(prefs, change, lambda p: self._load(preferences=p))
+                self.current = self.extensions.commit(prefs, change, lambda p: self._check_budget(self._load(preferences=p)))
                 self.last_error = None
                 return self.snapshot()
             except StudyError:
@@ -194,53 +211,27 @@ class LocalProfileRegistry:
         skills = self.extensions.load(self.path("skills"), prefs)
         defaults = agents.get("defaults", {})
         profiles = {name: {**defaults, **value} for name, value in agents["profiles"].items()}
-        plugins, claimed = [], set()
-        declared_skills, declared_mcp, active_skills, active_mcp = set(), set(), set(), set()
-        for manifest in sorted(self.path("plugins").glob("*/plugin.yaml")):
-            entry = {"id": manifest.parent.name, "enabled": False}
-            try:
-                plugin = yaml.safe_load(manifest.read_text(encoding="utf-8"))
-                self.path(str(manifest.relative_to(self.root)))
-                entry.update(id=plugin["id"], version=plugin["version"], skills=plugin.get("skills", []), mcp=plugin.get("mcp", []))
-                declared_skills.update(plugin.get('skills',[]))
-                declared_mcp.update(plugin.get('mcp',[]))
-                if not plugin.get("enabled", False):
-                    plugins.append(entry); continue
-                if not re.fullmatch(r"\d+\.\d+\.\d+", str(plugin["version"])):
-                    raise ValueError("插件版本必须采用 x.y.z 格式。")
-                if not re.fullmatch(r'[a-z0-9-]+',entry['id']) or entry["id"] in claimed or set(plugin.get("skills", [])) - set(skills) or set(plugin.get("mcp", [])) - set(mcp):
-                    raise ValueError("插件名称冲突或引用不存在。")
-                overrides = plugin.get("profiles", {})
-                trial = deepcopy(profiles)
-                for name, profile in overrides.items():
-                    if name not in trial or ("profile:" + name) in claimed:
-                        raise ValueError("插件功能配置冲突。")
-                    trial[name].update(profile)
-                self._validate_profiles(trial, models, skills, mcp)
-                for profile in trial.values():
-                    self.read(profile['prompt'])
-                profiles = trial
-                claimed.update({entry["id"], *("profile:" + n for n in overrides)})
-                entry["enabled"] = True
-                active_skills.update(plugin.get('skills',[]))
-                active_mcp.update(plugin.get('mcp',[]))
-            except Exception:
-                entry["error"] = "插件配置无效、版本错误或存在名称冲突，已单独禁用。"
-            plugins.append(entry)
-        # Standalone resources stay enabled; a shared resource remains enabled
-        # while at least one successfully loaded owning plugin uses it.
-        for name in COURSE_GENERATORS & profiles.keys():
-            if 'model' not in agents['profiles'][name] and 'profile:' + name not in claimed:
-                profiles[name]['model'] = profiles['ask']['model']
-        enabled_skills = (set(skills) - declared_skills) | active_skills
-        enabled_mcp = (set(mcp) - declared_mcp) | active_mcp
-        self._validate_profiles(profiles, models, skills, mcp)
-        apply_preferences(skills, profiles, mcp, plugins, prefs, enabled_skills, enabled_mcp)
+        def validate(trial):
+            self._validate_profiles(trial, models, skills, mcp)
+            for profile in trial.values():
+                self.read(profile['prompt'])
+        items = self.extensions.plugins.discover(self.path('plugins'), prefs)
         def prompt_text(relative):
             path = self.path(relative)
             if prompt_overrides and path in prompt_overrides:
                 return prompt_overrides[path]
             return self.read(relative)
+        def validate_prompts(trial, active):
+            texts = {'base': prompt_text('prompts/base.md')}
+            texts.update({k:prompt_text(v['prompt']) for k,v in trial.items()})
+            append_prompts(active, texts, trial, models)
+        plugins, docs, grants, claimed = resolve(items, prefs, skills, mcp, profiles, validate, protect, validate_prompts)
+        for name in COURSE_GENERATORS & profiles.keys():
+            if 'model' not in agents['profiles'][name] and name not in claimed:
+                profiles[name]['model'] = profiles['ask']['model']
+        enabled_skills, enabled_mcp = grants['skills'], grants['mcp']
+        self._validate_profiles(profiles, models, skills, mcp)
+        apply_preferences(skills, profiles, mcp, plugins, prefs, enabled_skills, enabled_mcp)
         prompts = {"base": prompt_text("prompts/base.md")}
         for name, profile in profiles.items():
             prompts[name] = prompt_text(profile["prompt"])
@@ -251,14 +242,16 @@ class LocalProfileRegistry:
                 raise StudyError("MCP transport 只能为 stdio 或 http。")
             if server["transport"] == "http" and not server.get("url", "").startswith(("https://", "http://")):
                 raise StudyError("MCP URL 无效。")
-            if server["transport"] == "stdio":
+            if server["transport"] == "stdio" and not server.get("plugin"):
                 server["command"] = server["command"].replace("{python}", sys.executable).replace("{root}", str(self.root))
                 server["args"] = [a.replace("{root}", str(self.root)) for a in server.get("args", [])]
             if not isinstance(server.get("tools"), list) or not server["tools"]:
                 raise StudyError("MCP 必须配置明确的只读工具白名单。")
-        payload = {"models": model_config, "profiles": profiles, "prompts": prompts, "skills": skills, "mcp": mcp, "plugins": plugins}
+        originals = dict(prompts)
+        supplements = compose(plugins, docs, prompts, profiles, models, mcp, skills)
+        payload = {"preferences": prefs, "models": model_config, "profiles": profiles, "prompts": prompts, "skills": skills, "mcp": mcp, "plugins": plugins}
         version = hashlib.sha256(json.dumps(payload, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:16]
-        return ConfigSnapshot(version, mode, models, profiles, prompts, skills, mcp, tuple(plugins))
+        return ConfigSnapshot(version, mode, models, profiles, prompts, skills, mcp, tuple(plugins), docs, supplements, originals)
 
     def _validate_profiles(self, profiles, models, skills, mcp):
         required = set(LearningAction)

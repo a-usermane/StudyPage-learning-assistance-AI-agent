@@ -190,6 +190,9 @@ class LearningRuntime:
             def wrapper(target=external_tool, name=server):
                 async def call(**arguments):
                     context.tools.count(name)
+                    server = context.snapshot.mcp.get(name, {})
+                    if server.get('plugin'):
+                        return await self.mcp.call(target,arguments,name,server)
                     return await self.mcp.call(target,arguments)
                 return call
             tools.append(StructuredTool.from_function(coroutine=wrapper(),name=server+'_'+external_tool.name,

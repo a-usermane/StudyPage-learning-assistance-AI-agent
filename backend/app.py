@@ -63,6 +63,14 @@ def create_app(data_dir=None, service=None, settings=None, learning=None, config
         application.state.skill_imports = SkillImportService(
             application.state.skills, settings.cache_dir / "skill-imports", local_import, GitHubReader())
         application.state.mcp = MCPManagementService(registry, mcp)
+        from backend.dp.plugin_packages import PackageReader, export_zip
+        from backend.dp.plugin_security import inspect_server, crypt
+        from backend.service.plugins import PluginManagementService, PluginImports, PluginPermissions
+        mcp.registry = registry
+        application.state.plugins = PluginManagementService(registry, export_zip)
+        application.state.plugin_imports = PluginImports(application.state.plugins, PackageReader(),
+                                                         settings.cache_dir / 'plugin-imports')
+        application.state.plugin_permissions = PluginPermissions(registry, inspect_server, crypt)
         library = application.state.library
         folders = None
         if service is None:
@@ -143,6 +151,8 @@ def create_app(data_dir=None, service=None, settings=None, learning=None, config
     application.include_router(agent_router)
     from backend.api.extensions import router as extension_router
     application.include_router(extension_router)
+    from backend.api.plugins import router as plugin_router
+    application.include_router(plugin_router)
     from backend.api.overview_routes import router as overview_router
     application.include_router(overview_router)
     from backend.api.study_plan_routes import router as study_plan_router

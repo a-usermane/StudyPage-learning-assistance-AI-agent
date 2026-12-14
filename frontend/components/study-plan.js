@@ -152,7 +152,7 @@ export class StudyPlan {
       '可读取正文：' + coverage.read_pages + ' / ' + coverage.total_pages + ' 页或文本段。' +
       (coverage.unread_pages?.length ? ' 无正文位置：' + coverage.unread_pages.slice(0, 6).map(p => p.name + ' · ' + p.page).join('、') +
         (coverage.unread_pages.length > 6 ? ' 等 ' + coverage.unread_pages.length + ' 处。' : '。') : '')) : '';
-    $('study-plan-status').textContent = [this.error, value?.stale && '资料或考纲补充已变化，建议更新计划。',
+    $('study-plan-status').textContent = [this.error, value?.stale && '资料、考纲补充或生成规则已变化，建议更新计划。',
       run?.detail, coverageText].filter(Boolean).join(' ');
     const planStamp = JSON.stringify([active?.id, progress, active ? '' : fallback]);
     const draftStamp = JSON.stringify([value?.draft?.id, value?.draft?.stale, value?.draft?.kept_progress, value?.draft?.lost_progress]);

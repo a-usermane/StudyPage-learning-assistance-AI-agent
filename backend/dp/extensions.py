@@ -11,6 +11,7 @@ import yaml
 
 from backend.domain.models import StudyError
 from backend.domain.skills import create_skill, safe_name, safe_path, SkillMode
+from .plugin_store import PluginStore
 
 
 def parse_skill(files, origin):
@@ -47,6 +48,7 @@ class LocalExtensions:
     def __init__(self, root):
         self.root = Path(root)
         self.index = self.root / "preferences.json"
+        self.plugins = PluginStore(root)
 
     def preferences(self):
         if self.index.exists():
@@ -86,8 +88,12 @@ class LocalExtensions:
         old = prefs["files"].get(name)
         new = candidate["files"].get(name)
         self.root.mkdir(parents=True, exist_ok=True)
-        created = temp = None
+        created = temp = revision = None
         try:
+            pending = candidate.pop('_stage_plugin', None)
+            check = candidate.pop('_validate_plugin', None)
+            if pending:
+                revision = self.plugins.stage(candidate, pending)
             if item and new != old:
                 folder = self.folder(name, new)
                 folder.parent.mkdir(parents=True, exist_ok=True)
@@ -100,20 +106,28 @@ class LocalExtensions:
                         os.replace(staging, folder)
                     created = folder
             snapshot = validate(candidate)
+            if check:
+                row = next((r for r in snapshot.plugins if r['id']==check), None)
+                if not row or row.get('error'):
+                    raise StudyError(row.get('error') if row else '插件未加载。',409)
             with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=self.root, delete=False) as out:
                 temp = Path(out.name)
                 json.dump(candidate, out, ensure_ascii=False)
                 out.flush()
                 os.fsync(out.fileno())
             os.replace(temp, self.index)
+            revision = None
             created = None
         finally:
+            if revision:
+                revision.unlink(missing_ok=True)
             if temp:
                 temp.unlink(missing_ok=True)
             if created:
                 shutil.rmtree(created, ignore_errors=True)
         if old and old != new:
             shutil.rmtree(self.folder(name, old), ignore_errors=True)
+        self.plugins.clean(prefs, candidate)
         return snapshot
 
 
@@ -130,4 +144,7 @@ def apply_preferences(skills, profiles, servers, plugins, prefs, enabled_skills,
     for name, server in servers.items():
         server["owners"] = [p["id"] for p in plugins if name in p.get("mcp", [])]
         server["available"] = name in enabled_mcp
+        if server.get('plugin') and not server.get('enabled'):
+            server["enabled"] = False
+            continue
         server["enabled"] = bool(server["available"] and prefs["mcp"].get(name, server.get("enabled", False)))
