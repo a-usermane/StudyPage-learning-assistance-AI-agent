@@ -25,6 +25,7 @@
 
 .extension-heading, .extension-toolbar, .extension-footer, .extension-controls {
   display:flex; flex-wrap:wrap; align-items:center; gap:8px; max-width:760px;}
+#extensions-page {padding-top:20px;}
 .extension-heading {justify-content:space-between;}
 .extension-toolbar input {flex:1; min-width:120px;}
 .extension-toolbar input, .extension-dialog :is(input,textarea), .skill-mode {
@@ -100,7 +101,7 @@
 .extension-error:empty {display:none;}
 .extension-source {display:block; width:100%; margin:5px 0; overflow-wrap:anywhere; text-align:left;}
 @media(max-width:650px) {
-  #extensions-page {padding:24px 16px;}
+  #extensions-page {padding:12px 16px 24px;}
   .extension-row {flex-direction:column; align-items:stretch; gap:6px;}
   .extension-row .skill-mode {align-self:flex-start; margin-left:9px;}
   .extension-toolbar input {flex-basis:100%;}
