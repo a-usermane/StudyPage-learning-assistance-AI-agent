@@ -133,6 +133,6 @@ export function editPlugin(detail,refresh,initial='概览') {
       prompts:Object.fromEntries(fields.map(([k,v])=>[k,v.value.trim()]).filter(([,v])=>v))};
     await change(detail?'plugins/'+doc.id:'plugins',{content},detail?'PUT':'POST',version);
     dialog.close(); await refresh();
-    location.hash='#/extensions/plugins/'+content.id;
+    location.hash='#/settings/plugins/'+content.id;
   }));
 }

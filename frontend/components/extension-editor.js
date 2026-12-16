@@ -43,6 +43,7 @@ export function modal(title) {
   const error = node('p', 'extension-error');
   error.setAttribute('role', 'alert');
   let dirty = false, busy = false;
+  dialog.hasPendingChanges = () => dirty || busy;
   const canClose = () => !busy && (!dirty || confirm('放弃未保存的修改？'));
   const cancel = () => { if (canClose()) dialog.close(); };
   const beforeUnload = event => { if (dirty) { event.preventDefault(); event.returnValue = true; } };
@@ -77,7 +78,7 @@ export function modal(title) {
 export async function editSkill(id, refresh) {
   const {skill, version} = id ? await api('/api/agent/skills/' + id) :
     {skill: {mode: 'manual', references: {}}, version: extensions.version};
-  if (location.hash !== '#/extensions/skills') return;
+  if (location.hash !== '#/settings/skills') return;
   const {body, footer, action, cancel, dialog, mark} = modal(id ? '编辑 Skill' : '新建 Skill');
   body.oninput = mark;
   const name = field(body, '英文标识符', id, 64);

@@ -19,10 +19,23 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .demo-badge {font-size: 11px; background: #f5f1e6; color: #857044; padding: 3px 7px; border-radius: 6px;}
 .muted {color: var(--muted);}
 .icon-button svg {width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round;}
-* {scrollbar-width: thin; scrollbar-color: #cbd4d3 transparent;}
-*::-webkit-scrollbar {width: 7px; height: 7px;}
-*::-webkit-scrollbar-thumb {background: #cbd4d3; border: 2px solid transparent; background-clip: padding-box; border-radius: 8px;}
-*::-webkit-scrollbar-track {background: transparent;}
+/* Non-auto standard scrollbar properties override custom tracks in WebView2. */
+@supports not selector(::-webkit-scrollbar) {
+  * {scrollbar-width: thin; scrollbar-color: #cbd4d3 transparent;}
+}
+@media (forced-colors: none) {
+  *::-webkit-scrollbar {width: 10px; height: 10px;}
+  *::-webkit-scrollbar-thumb {
+    background: #cbd4d3; border: 3px solid transparent; background-clip: padding-box;
+    border-radius: 8px; min-height: 28px; min-width: 28px;
+  }
+  *::-webkit-scrollbar-corner {background: transparent;}
+  *::-webkit-scrollbar-track {background: transparent; margin: 4px;}
+  :is(.home-page, .settings-page, .course-list, .reader-surface, .messages,
+      dialog, .selection-popup, #skill-options, .composer-plan-panel, .extension-body)::-webkit-scrollbar-track {
+    margin: 10px;
+  }
+}
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {transition-duration: 0ms !important; animation-duration: 0ms !important; scroll-behavior: auto !important;}
 }

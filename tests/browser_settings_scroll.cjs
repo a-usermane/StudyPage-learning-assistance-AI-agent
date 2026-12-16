@@ -10,9 +10,9 @@ const assert = require('node:assert/strict');
    await page.goto('http://127.0.0.1:8003/#/settings/prompts');
    await page.waitForSelector('#prompt-summary:not([disabled])');
    if(viewport.width<800){
-    if(!await page.locator('#content-frame').evaluate(el=>el.classList.contains('menu-collapsed'))) await page.click('#menu-button');
-    await page.waitForFunction(()=>document.querySelector('#content-frame').classList.contains('menu-collapsed'));
-    await page.waitForFunction(()=>document.querySelector('#course-menu-slot').getBoundingClientRect().right<=document.querySelector('#content-frame').getBoundingClientRect().left+2);
+    await page.click('#settings-toggle');
+    await page.click('#settings-tab-prompts');
+    assert.equal(await page.isVisible('#settings-sidebar'),false);
    }
    const panel=page.locator('#settings-page');
    const box=await panel.boundingBox();

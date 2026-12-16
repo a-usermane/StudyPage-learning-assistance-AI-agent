@@ -32,9 +32,8 @@ export class Shell {
   constructor(commands) {
     this.commands = commands;
     installNavigationIcons();
-    $('home-button').onclick = $('settings-home').onclick = () => { location.hash = '#/'; };
+    $('home-button').onclick = () => { location.hash = '#/'; };
     $('settings-button').onclick = () => { location.hash = '#/settings'; };
-    $('plugins-button').onclick = () => { location.hash = '#/extensions/skills'; };
     $('menu-button').onclick = () => this.toggleMenu();
     $('menu-close').onclick = () => this.menuPreview ? this.endMenuPreview() : this.toggleMenu(false);
     $('drawer-backdrop').onclick = () => this.toggleMenu(false);
@@ -85,7 +84,8 @@ export class Shell {
     trigger.addEventListener('pointerenter', event => {
       if (!hover.matches || event.pointerType !== 'mouse' || state.menuOpen) return;
       clearTimeout(this.previewCloseTimer);
-      if (!this.menuPreview) {
+      if (this.menuPreview) this.renderMenuPreview(true);
+      else {
         clearTimeout(this.previewOpenTimer);
         this.previewOpenTimer = setTimeout(() => {
           if (hover.matches && !state.menuOpen && !document.querySelector('dialog[open]')) this.renderMenuPreview(true);
@@ -99,7 +99,10 @@ export class Shell {
       if (this.menuPreview) this.previewCloseTimer = setTimeout(() => this.endMenuPreview(), 200);
     };
     trigger.addEventListener('pointerleave', leave);
-    slot.addEventListener('pointerenter', () => clearTimeout(this.previewCloseTimer));
+    slot.addEventListener('pointerenter', () => {
+      clearTimeout(this.previewCloseTimer);
+      if (this.menuPreview) this.renderMenuPreview(true);
+    });
     slot.addEventListener('pointerleave', leave);
     document.addEventListener('keydown', event => {
       if (event.key === 'Escape') this.endMenuPreview();
@@ -109,25 +112,38 @@ export class Shell {
     });
     hover.addEventListener('change', () => this.endMenuPreview());
   }
-  endMenuPreview() {
+  endMenuPreview(immediate = false) {
     clearTimeout(this.previewOpenTimer);
     clearTimeout(this.previewCloseTimer);
-    if (this.menuPreview) this.renderMenuPreview(false);
+    if (this.menuPreview) this.renderMenuPreview(false, immediate);
   }
-  renderMenuPreview(open) {
-    const menu = $('course-menu'), trigger = $('menu-button');
-    this.menuPreview = open;
+  renderMenuPreview(open, immediate = false) {
+    const menu = $('course-menu'), frame = $('content-frame'), trigger = $('menu-button');
+    clearTimeout(this.previewFinish);
     if (!open && menu.contains(document.activeElement)) trigger.focus();
-    $('content-frame').classList.toggle('menu-preview', open);
-    menu.hidden = menu.inert = !open;
-    menu.setAttribute('aria-hidden', String(!open));
     trigger.setAttribute('aria-expanded', String(open));
     trigger.setAttribute('aria-label', open ? '固定展开课程菜单' : '展开课程菜单');
+    menu.setAttribute('aria-hidden', String(!open));
     $('drawer-backdrop').hidden = true;
+    if (open) {
+      this.menuPreview = true;
+      menu.hidden = menu.inert = false;
+      frame.classList.add('menu-preview');
+      frame.classList.remove('preview-closing');
+      return;
+    }
+    const finish = () => {
+      this.menuPreview = false;
+      menu.hidden = menu.inert = true;
+      frame.classList.remove('menu-preview', 'preview-closing');
+    };
+    if (immediate || matchMedia('(prefers-reduced-motion: reduce)').matches) return finish();
+    frame.classList.add('preview-closing');
+    this.previewFinish = setTimeout(finish, 170);
   }
   toggleMenu(open = !state.menuOpen, animate = true) {
     const frame = $('content-frame'), slot = $('course-menu-slot');
-    this.endMenuPreview();
+    this.endMenuPreview(true);
     clearTimeout(this.menuTimer);
     const ticket = this.menuTicket = (this.menuTicket || 0) + 1;
     const motion = animate && !matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -153,11 +169,14 @@ export class Shell {
     if (duration) this.menuTimer = setTimeout(finish, duration); else finish();
   }
   showPage(name) {
-    this.endMenuPreview();
-    for (const page of ['home', 'course', 'settings', 'extensions']) $(`${page}-page`).hidden = page !== name;
+    this.endMenuPreview(true);
+    const settings = name === 'settings';
+    for (const page of ['home', 'course', 'settings']) $(page + '-page').hidden = page !== name;
+    document.body.classList.toggle('in-settings', settings);
+    document.querySelector('.icon-sidebar').hidden = settings;
+    $('course-menu-slot').hidden = settings;
+    $('settings-back').hidden = $('settings-toggle').hidden = !settings;
     $('home-button').classList.toggle('active', name === 'home');
-    $('plugins-button').classList.toggle('active', name === 'extensions');
-    $('settings-button').classList.toggle('active', name === 'settings');
     if (innerWidth <= 800) this.toggleMenu(false);
     this.updateCommands();
   }

@@ -72,7 +72,7 @@ export function importPlugin(refresh, target, check=false) {
       if(target && target.modified && !confirm('确认替换当前本地修改？')) return;
       await change('plugin-imports/confirm',{id:key.value.trim(),token,rename,
         selected:result.loose?selected.filter(([,c])=>c.checked).map(([name])=>name):null},'POST',result.version);
-      token='';dialog.close();await refresh();location.hash='#/extensions/plugins/'+key.value.trim();
+      token='';dialog.close();await refresh();location.hash='#/settings/plugins/'+key.value.trim();
       notify(target?'插件已更新。':'插件已安装，请检查后启用。');
     }));
     body.scrollTop=0;

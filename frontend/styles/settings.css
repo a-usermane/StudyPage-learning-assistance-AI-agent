@@ -1,0 +1,39 @@
+.in-settings .topbar :is(#home-button, nav, #agent-mode-label), .in-settings #drawer-backdrop {display: none;}
+.in-settings .top-title {text-align: left; padding-left: 15px; font-weight: 600;}
+#settings-toggle {display: none;}
+#settings-back {margin-inline-start: auto;}
+#settings-back, #settings-toggle {padding: 5px 12px; font-size: 13px; color: var(--ink);}
+#settings-sidebar {width: 220px; flex: none; display: flex; flex-direction: column;
+  padding: 10px 12px; background: var(--chrome);}
+.settings-nav {display: grid; gap: 4px; overflow-y: auto; padding: 4px; margin: -4px;}
+.settings-nav strong {font-size: 12px; color: #687879; font-weight: 500; margin: 19px 12px 6px;}
+.settings-nav strong:first-child {margin-top: 8px;}
+.settings-nav a, #settings-exit {color: var(--ink); padding: 11px 13px; text-decoration: none;
+  border-radius: 9px; text-align: left; font-size: 14px;}
+.settings-nav a:hover, #settings-exit:hover {background: #e4eeee;}
+.settings-nav a[aria-selected=true] {background: #dce9e8; font-weight: 600; color: #284940;}
+.settings-nav a:focus-visible {outline: 2px solid #789b91; outline-offset: 1px;}
+#settings-exit {margin-top: auto; flex: none;}
+#settings-exit span {margin-right: 8px;}
+#settings-page {padding: 30px clamp(24px,4%,64px) 48px; scrollbar-gutter: stable both-edges;}
+#settings-page > * {max-width: 1200px; margin-inline: auto; min-width: 0;}
+#settings-title {margin-block: 0 24px; font-size: 23px;}
+#settings-page :is(.extension-toolbar, .extension-controls, .extension-heading) {max-width: none;}
+#settings-general .agent-key-form {max-width: none; padding: 20px 0; border: solid var(--line);
+  border-width: 1px 0; border-radius: 0; background: none;}
+#settings-general .field, #settings-general > label {display: grid; align-items: center;
+  grid-template-columns: 1fr minmax(0, 62%); gap: 12px;}
+#settings-general :is(select,input) {width: 100%; min-width: 0; padding: 10px 12px;
+  border: 1px solid #dce5e2; border-radius: 9px; background: white;}
+.agent-key-form button {display: block; margin-left: auto;}
+.agent-key-form :is(.agent-key-hint,small) {text-align: right;}
+.agent-status {background: var(--paper); font-size: 13px; color: #526462;}
+@media (max-width: 800px) {
+  #settings-toggle {display: block;}
+  #settings-sidebar {position: absolute; inset: 0 auto 0 0; z-index: 42; max-width: 85vw;}
+  #settings-backdrop {position: absolute; inset: 0; z-index: 41; background: #233c4033; border: none; border-radius: 0;}
+  .in-settings .app-shell {padding-left: 5px;}
+  #settings-page {padding: 20px 16px 30px; scrollbar-gutter: auto;}
+  #settings-general .field, #settings-general > label {grid-template-columns: minmax(0,1fr); gap: 7px;}
+  .agent-key-form :is(.agent-key-hint,small) {text-align: left;}
+}

@@ -11,6 +11,10 @@ if not exist ".venv\Scripts\python.exe" (
   if not "%STUDY_NO_PAUSE%"=="1" pause
   exit /b 1
 )
+if "%~1"=="" (
+  start "" ".venv\Scripts\pythonw.exe" scripts\launch.py
+  exit /b
+)
 ".venv\Scripts\python.exe" scripts\launch.py %*
 if errorlevel 1 (
   echo Startup failed. Read the error above.

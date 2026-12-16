@@ -14,7 +14,9 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--no-browser", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--no-browser", action="store_true")
+    mode.add_argument("--browser", action="store_true")
     args = parser.parse_args()
     for module in ("fastapi", "uvicorn", "multipart", "pypdf", "pptx", "deepagents", "langchain_openai", "yaml", "mcp"):
         if importlib.util.find_spec(module) is None:
@@ -22,6 +24,11 @@ def main():
     for asset in ("build/pdf.mjs", "build/pdf.worker.mjs", "web/pdf_viewer.mjs", "web/pdf_viewer.css"):
         if not (ROOT / "frontend/vendor/pdfjs" / asset).exists():
             raise RuntimeError("PDF.js incomplete. Run setup.cmd first.")
+    if not (args.browser or args.no_browser):
+        os.chdir(ROOT)
+        sys.path.insert(0, str(ROOT))
+        from desktop.application import run
+        return run(ROOT)
     with socket.socket() as probe:
         try:
             probe.bind(("127.0.0.1", 8000))
@@ -62,5 +69,9 @@ if __name__ == "__main__":
     try:
         main()
     except Exception as error:
-        print(f"Startup error: {error}", file=sys.stderr)
+        if sys.__stderr__ is None:
+            import ctypes
+            ctypes.windll.user32.MessageBoxW(None, f"{error}\n\n请检查 .cache/logs/desktop.log，或运行 setup.cmd。", "StudyPage 启动失败", 16)
+        else:
+            print(f"Startup error: {error}", file=sys.stderr)
         sys.exit(1)

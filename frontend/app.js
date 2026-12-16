@@ -8,13 +8,14 @@ import {Shell} from './components/shell.js';
 import {FolderCourseDialog} from './components/folder-course.js';
 import {UploadDialog} from './components/uploads.js';
 import {installAgentSettings, refreshAgentStatus} from './services/agent-settings.js';
-import {installExtensions, showExtensions} from './pages/extensions.js';
 import {refreshExtensions} from './services/extensions.js';
-import {installSettingsNavigation, showSettings} from './pages/settings.js';
+import {installSettingsNavigation, showSettings, closeSettings} from './pages/settings.js';
+import {installDesktop} from './components/desktop.js';
 
 const openCourse = id => { location.hash = '#/courses/' + encodeURIComponent(id); };
 let routeVersion = 0;
 const workspace = new Workspace(() => refreshCourses());
+installDesktop(workspace);
 const uploads = new UploadDialog(async (course, documentId) => {
   if (location.hash === '#/courses/' + course.id) {
     await workspace.load(course.id, documentId);
@@ -49,27 +50,42 @@ async function refreshCourses() {
   shell.renderCourses(openCourse, state.course?.id);
   renderHomeCourses(openCourse);
 }
+let settingsOrigin = null;
 async function route() {
   const ticket = ++routeVersion;
-  const hash = location.hash || '#/';
+  const hash = (location.hash || '#/').replace(/^#\/extensions\//, '#/settings/');
+  if (location.hash && location.hash !== hash) history.replaceState(null, '', hash);
+  const settings = hash.match(/^#\/settings(?:\/(prompts|skills|mcp|plugins))?(?:\/([a-z0-9-]+))?$/);
   const match = hash.match(/^#\/courses\/([a-f0-9]{32})$/);
   try {
+    if (settings && (!settings[2] || settings[1] === 'plugins')) {
+      if (!settingsOrigin) {
+        settingsOrigin = state.course ? '#/courses/' + state.course.id : '#/';
+        workspace.menu.reset();
+        workspace.selection.clear();
+        shell.showPage('settings');
+      }
+      await showSettings(settings[1], settings[2]);
+      return;
+    }
+    const resume = settingsOrigin === hash && match && state.course?.id === match[1];
+    closeSettings();
+    settingsOrigin = null;
     if (match) {
       shell.showPage('course');
       const documentId = preferredDocument; preferredDocument = undefined;
-      await workspace.load(match[1], documentId);
+      if (resume) {
+        workspace.composerInput.resize();
+        workspace.controls();
+        document.dispatchEvent(new Event('layoutend'));
+      } else await workspace.load(match[1], documentId);
       if (ticket !== routeVersion) return;
       shell.renderCourses(openCourse, match[1]);
       shell.updateCommands();
     } else {
-      const fromCourse = state.course?.id;
       await workspace.leave();
       if (ticket !== routeVersion) return;
-      const settings = hash.match(/^#\/settings(?:\/(prompts))?$/);
-      const ext = hash.match(/^#\/extensions\/(skills|mcp|plugins)(?:\/([a-z0-9-]+))?$/);
-      shell.showPage(ext ? 'extensions' : settings ? 'settings' : 'home');
-      if (ext) await showExtensions(ext[1], fromCourse, ext[2]);
-      if (settings) showSettings(settings[1] || 'general');
+      shell.showPage('home');
       shell.renderCourses(openCourse, null);
     }
   } catch (error) {
@@ -82,9 +98,8 @@ async function route() {
 window.addEventListener('hashchange', route);
 (async () => {
   try {
-    installExtensions();
     installAgentSettings();
-    installSettingsNavigation();
+    installSettingsNavigation(() => { location.hash = settingsOrigin || '#/'; });
     await refreshAgentStatus();
     await refreshExtensions().catch(error => notify(error.message, true));
     const health = await api('/api/health');

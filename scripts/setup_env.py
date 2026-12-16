@@ -35,7 +35,11 @@ def main():
     installed = subprocess.run(pip + ["install", "--no-index", "--find-links", str(wheels),
                                      "-r", str(requirement)], cwd=ROOT).returncode == 0
     if not installed:
-        subprocess.run(pip + ["download", "--only-binary=:all:", "-d", str(wheels),
+        # proxy_tools is distributed as source only. Keep the resulting wheel for offline setup.
+        if not any(wheels.glob("proxy_tools-0.1.0-*.whl")):
+            subprocess.run(pip + ["wheel", "--no-deps", "-w", str(wheels), "proxy_tools==0.1.0"],
+                           cwd=ROOT, check=True)
+        subprocess.run(pip + ["download", "--only-binary=:all:", "--find-links", str(wheels), "-d", str(wheels),
                               "-r", str(requirement)], cwd=ROOT, check=True)
         subprocess.run(pip + ["install", "--no-index", "--find-links", str(wheels),
                               "-r", str(requirement)], cwd=ROOT, check=True)

@@ -8,7 +8,7 @@ import {reviewService} from '../components/plugin-permissions.js';
 import {pluginPrompts, refreshPromptSettings} from '../services/prompt-settings.js';
 import {refreshAgentStatus} from '../services/agent-settings.js';
 
-const route='#/extensions/plugins';
+const route='#/settings/plugins';
 let search='', section='概览', current;
 function link(label,href) {
   const a=node('a','plugin-link',label);a.href=href;return a;
@@ -117,7 +117,7 @@ function detail(panel,data,refresh) {
       }
       for(const key of doc.skill_refs) line(p.skills.includes(key)?'内置':'引用',key);
       if(!Object.keys(doc.skills).length&&!doc.skill_refs.length)body.append(node('p','muted','暂无 Skill'));
-      body.append(link('管理 Skill 调用模式 ↗','#/extensions/skills'));
+      body.append(link('管理 Skill 调用模式 ↗','#/settings/skills'));
     }
     if(section==='MCP') {
       for(const key of doc.mcp_refs)line(p.mcp.includes(key)?'内置':'引用',key);
@@ -132,7 +132,7 @@ function detail(panel,data,refresh) {
         controls.append(test,node('small','muted',s.connection.detail||({available:'连接正常',error:'连接失败',disabled:'未启用',untested:'未测试'})[s.connection.state]));
         body.append(controls);
       }
-      body.append(link('查看所有服务 ↗','#/extensions/mcp'));
+      body.append(link('查看所有服务 ↗','#/settings/mcp'));
     }
     if(section==='提示词') {
       for(const [id,label] of pluginPrompts)if(doc.prompts[id])body.append(node('strong','plugin-label',label),node('pre','',doc.prompts[id]));

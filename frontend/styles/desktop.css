@@ -1,0 +1,25 @@
+.desktop .topbar {padding-right: 0; user-select: none;}
+.desktop .top-title {display: block; min-width: 24px; height: 100%; line-height: var(--topbar-height);
+  pointer-events: auto; overflow: hidden; white-space: nowrap;}
+.window-controls {display: flex; height: 100%; flex: none;}
+.window-controls button {width: 46px; border: 0; border-radius: 0; padding: 0; font-size: 18px; color: #344041;}
+.window-controls button:hover {background: #dce5e6;}
+.window-controls .window-close:hover {background: #c42b1c; color: white;}
+.window-grip {position: fixed; z-index: 1000; user-select: none;}
+.maximized .window-grip {display: none;}
+.window-grip:is(.n,.s) {left: 7px; right: 7px; height: 4px;}
+.window-grip:is(.w,.e) {top: 7px; bottom: 7px; width: 4px;}
+.window-grip:is(.ne,.nw,.se,.sw) {width: 7px; height: 7px;}
+.window-grip:is(.n,.ne,.nw) {top: 0;}
+.window-grip:is(.s,.se,.sw) {bottom: 0;}
+.window-grip:is(.w,.nw,.sw) {left: 0;}
+.window-grip:is(.e,.ne,.se) {right: 0;}
+@media (max-width: 800px) {
+  .desktop #agent-mode-label {display: none;}
+  .window-controls button {width: 36px;}
+  .desktop .top-title {font-size: 0;}
+}
+@media (max-width: 430px) {
+  .desktop .menu summary {padding-inline: 3px;}
+  .window-controls button {width: 30px;}
+}

@@ -1,4 +1,4 @@
-import {$, node, notify, setTabSelection} from '../shared/dom.js';
+import {$, node, notify} from '../shared/dom.js';
 import {extensions, change, refreshExtensions} from '../services/extensions.js';
 import {refreshAgentStatus} from '../services/agent-settings.js';
 import {refreshPromptSettings} from '../services/prompt-settings.js';
@@ -7,23 +7,8 @@ import {editSkill, importSkill, modeSelect, button} from '../components/extensio
 import {renderPlugins, ownerLinks} from './plugins.js';
 import {reviewService} from '../components/plugin-permissions.js';
 
-const tabs = ['skills', 'mcp', 'plugins'];
 let pluginId;
-let query = '', previous = '', back = '#/';
-
-export function installExtensions() {
-  $('extensions-back').onclick = () => { location.hash = back; };
-  tabs.forEach((name, index) => {
-    $('ext-' + name).onkeydown = event => {
-      if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
-      event.preventDefault();
-      const target = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length-1 :
-        (index + (event.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length;
-      const tab = $('ext-' + tabs[target]);
-      tab.focus(); location.hash = tab.hash;
-    };
-  });
-}
+let query = '';
 
 async function refresh() {
   await Promise.all([refreshExtensions(), refreshAgentStatus(), refreshPromptSettings()]);
@@ -44,7 +29,7 @@ function renderSkills() {
       if (![s.id, s.display_name, s.description].join(' ').toLowerCase().includes(query.trim().toLowerCase())) continue;
       const row = node('article', 'extension-row');
       const details = node('div', 'extension-link');
-      const open = () => s.origin.startsWith('plugin:') ? location.hash = '#/extensions/plugins/' + s.owners[0] : editSkill(s.id, refresh);
+      const open = () => s.origin.startsWith('plugin:') ? location.hash = '#/settings/plugins/' + s.owners[0] : editSkill(s.id, refresh);
       details.onclick = e => { if (!e.target.closest('button,a')) Promise.resolve(open()).catch(e=>notify(e.message,true)); };
       const title = node('span', 'skill-title');
       const origin = node('small', '', s.builtin ? s.overridden ? '内置 · 已修改' : '内置' :
@@ -120,13 +105,8 @@ function renderMcp() {
   else panel.append(node('p', 'mcp-hint', '仅列出白名单中的工具。测试连接只检查工具是否可用，不调用工具或模型。'));
 }
 
-export async function showExtensions(name, courseId, id) {
+export async function showExtensions(id) {
   pluginId = id;
-  if (courseId) back = '#/courses/' + courseId;
-  const motion = previous && name !== previous ? tabs.indexOf(name) > tabs.indexOf(previous) ? 'forward' : 'back' : '';
-  previous = name;
-  $('extensions-page').scrollTop = 0;
-  for (const tab of tabs) setTabSelection($('ext-' + tab), $('extension-' + tab), tab === name, motion);
   try { await refreshExtensions(); renderSkills(); renderMcp(); await renderPlugins(pluginId, refresh); }
   catch (e) { notify(e.message, true); }
 }

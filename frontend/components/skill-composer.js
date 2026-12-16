@@ -51,7 +51,7 @@ export class SkillComposer {
     }));
     const heading = (text, page) => {
       const p = node('p'), link = node('a', '', '管理 ↗');
-      link.href = '#/extensions/' + page;
+      link.href = '#/settings/' + page;
       p.append(node('strong', '', text), link);
       return p;
     };

@@ -19,6 +19,7 @@ const generatorPrompts = [
 export const pluginPrompts = [...learningPrompts, ...generatorPrompts];
 const groups = [['通用规则', systemPrompts], ['学习功能', learningPrompts], ['内容生成', generatorPrompts]];
 let editors = [], loading = false, saving = false;
+export const hasPromptDraft = () => saving || editors.some(editor => editor.dirty);
 
 export async function refreshPromptSettings(discard = false) {
   if (loading || saving) return;
@@ -32,7 +33,7 @@ export async function refreshPromptSettings(discard = false) {
       editor.supplements.replaceChildren(node('summary', '', '插件补充提示词 · ' + parts.length));
       for (const part of parts) {
         const link = node('a', '', part.plugin + ' ↗');
-        link.href = '#/extensions/plugins/' + part.plugin;
+        link.href = '#/settings/plugins/' + part.plugin;
         editor.supplements.append(link, node('pre', '', part.content));
       }
       if (editor.dirty && !discard) continue;

@@ -27,10 +27,14 @@ export class Workspace {
     this.selection = new SelectionTools(this.conversation);
     this.chatRun = new AgentRunController();
     this.composerInput = new AutoGrowInput($('question'), {min: 26});
-    this.stopButton = node('button', 'quiet', '停止'); this.stopButton.type = 'button'; this.stopButton.hidden = true;
-    this.stopButton.onclick = () => this.chatRun.stop();
-    document.querySelector('.composer-footer').append(this.stopButton);
-    document.addEventListener('composerchange', () => this.composerInput.resize());
+    $('send').onclick = event => {
+      if (!this.chatRun.busy) return;
+      event.preventDefault();
+      this.chatRun.stop();
+      this.updateSendButton();
+    };
+    $('question').addEventListener('input', () => this.updateSendButton());
+    document.addEventListener('composerchange', () => { this.composerInput.resize(); this.updateSendButton(); });
     $('document-select').onchange = () => this.loadDocument($('document-select').value).catch(error => notify(error.message, true));
     $('translation-toggle').checked = state.translation;
     $('translation-toggle').onchange = () => { state.translation = $('translation-toggle').checked; remember('translation', state.translation); this.selection.clear(); };
@@ -44,7 +48,7 @@ export class Workspace {
       if (event.key !== 'Enter' || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey ||
           event.isComposing || event.keyCode === 229) return;
       event.preventDefault();
-      if (!event.repeat && !$('send').disabled && $('question').value.trim()) $('chat-form').requestSubmit();
+      if (!event.repeat && !this.chatRun.busy && !$('send').disabled && $('question').value.trim()) $('chat-form').requestSubmit();
     };
     $('delete-document').onclick = () => this.deleteDocument();
   }
@@ -169,11 +173,19 @@ export class Workspace {
     this.menu.setAvailable(Boolean(state.course));
     const canChat = Boolean(state.course && (!state.folder || state.folder.online || state.offlineSnapshot) && (!state.document || ready || state.folder));
     $('question').disabled = !canChat;
-    $('send').disabled = !canChat || this.chatRun.busy;
-    this.stopButton.hidden = !this.chatRun.busy;
-    $('send').textContent = this.chatRun.busy ? '处理中…' : '发送';
+    this.updateSendButton();
     if (!ready) $('context-label').textContent = state.course ? '当前课程全部资料' : '先选择课程';
     document.dispatchEvent(new Event('workspacechange'));
+  }
+  updateSendButton() {
+    const button = $('send'), busy = this.chatRun.busy;
+    const stopping = busy && !this.chatRun.current.accepts();
+    const label = stopping ? '正在停止' : busy ? '停止生成' : '发送';
+    button.type = busy ? 'button' : 'submit';
+    button.title = label;
+    button.setAttribute('aria-label', label);
+    button.classList.toggle('is-running', busy);
+    button.disabled = busy ? stopping : $('question').disabled || !$('question').value.trim();
   }
   zoom(value) {
     this.selection.clearDocument();

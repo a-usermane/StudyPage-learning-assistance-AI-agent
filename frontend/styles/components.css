@@ -22,7 +22,13 @@
 .context-label {font-size: 12px; color: #8b9590; margin-bottom: 5px;}
 .composer textarea {display: block; font-size: 14px; min-height: 26px; max-height: 180px; line-height: 1.75; padding: 0;}
 .composer textarea:focus-visible {outline: none;}
-.composer-footer small {font-size: 11px;}
+.composer-footer #send {width: 30px; height: 30px; flex: none; display: grid; place-items: center;
+  padding: 0; border: 0; border-radius: 50%; color: white; background: #222827;}
+.composer-footer #send:hover {background: #414a48;}
+.composer-footer #send:disabled {background: #c9d0ce; opacity: 1; cursor: default;}
+#send svg {width: 16px; height: 16px; fill: currentColor;}
+#send path {fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round;}
+#send:not(.is-running) rect, #send.is-running path {display: none;}
 .composer-footer button {font-size: 13px; border-radius: 10px; padding: 7px 13px;}
 .notes-filter {font-size: 13px;}
 .note {padding: 17px 0;}
@@ -89,16 +95,10 @@ dialog::backdrop {background: #233f3933; backdrop-filter: blur(2px);}
   .popup-answer {max-height: 180px;}
   .popup-actions button {font-size: 11px; padding: 7px;}
 }
-.agent-status { white-space: pre-wrap; overflow-wrap: anywhere; max-width: 760px; font: inherit; line-height: 1.7; padding: 16px; border: 1px solid var(--line); border-radius: 12px; }
+.agent-status { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; line-height: 1.7; padding: 16px; border: 1px solid var(--line); border-radius: 12px; }
 .settings-panel > label {display: block; margin: 20px 0;}
 .settings-panel > button {margin-right: 8px; margin-bottom: 8px;}
-.settings-tabs {display: flex; gap: 8px; border-bottom: 1px solid var(--line); margin: 24px 0; max-width: 760px;}
-.settings-tabs a {display: block; padding: 10px 14px; color: var(--muted); text-decoration: none; border-bottom: 2px solid transparent; border-radius: 8px 8px 0 0;
-  transition: color 160ms ease, border-color 160ms ease, background-color 160ms ease;}
-.settings-tabs a:hover {background: #f0f5f3;}
-.settings-tabs a[aria-selected="true"] {color: var(--accent); border-bottom-color: var(--accent); font-weight: 600;}
-.settings-tabs a:focus-visible {outline: 2px solid #789b91; outline-offset: 2px;}
-.settings-panel {max-width: 760px;}
+
 @media (prefers-reduced-motion: no-preference) {
   :is(.settings-panel, .composer-plan-panel)[data-tab-motion]:not([hidden]) {
     animation: tab-panel-enter var(--motion) var(--ease) both;
@@ -111,7 +111,6 @@ dialog::backdrop {background: #233f3933; backdrop-filter: blur(2px);}
   }
 }
 .settings-panel > p {font-size: 13px;}
-#settings-home {margin: 12px 0 0;}
 .agent-key-form {max-width: 600px; margin: 24px 0; padding: 22px; border: 1px solid var(--line); border-radius: 14px; background: #fafcfb;}
 .agent-key-form h2 {font-size: 17px; margin: 0 0 18px;}
 .agent-key-form .field {display: flex; flex-direction: column; gap: 8px; margin: 14px 0;}
@@ -119,7 +118,7 @@ dialog::backdrop {background: #233f3933; backdrop-filter: blur(2px);}
 .agent-key-form input {width: 100%; box-sizing: border-box;}
 .agent-key-form small {display: block; margin-top: 14px; color: #75877e; line-height: 1.7;}
 .agent-key-hint {font-size: 13px; color: #75877e;}
-.prompt-settings {max-width: 760px; margin: 0 0 30px;}
+.prompt-settings {margin: 0 0 30px;}
 .prompt-settings h2 {font-size: 18px; margin: 0 0 10px;}
 .prompt-category h3 {font-size: 15px; font-weight: 600; margin: 28px 0 12px;}
 .prompt-category h3 + .prompt-editor {margin-top: 0;}
@@ -144,11 +143,3 @@ dialog::backdrop {background: #233f3933; backdrop-filter: blur(2px);}
 .overview-status {white-space: pre-wrap; background: #f4f7f5; padding: 12px; border-radius: 10px;}
 .overview-dialog .dialog-footer {display: flex; gap: 6px; flex-wrap: wrap;}
 @media (prefers-reduced-motion: reduce) {.source-highlight {animation: none; outline: 2px solid #9db9aa;}}
-
-.run-details { margin-top: 6px; font-size: 12px; line-height: 1.6; color: var(--muted, #62666d); }
-.run-details summary { width: fit-content; padding: 3px 0; cursor: pointer; }
-.run-details summary:hover, .run-details summary:focus-visible { color: var(--ink, #222); }
-.run-details dl { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); gap: 4px 14px;
-  margin: 5px 0; max-width: 380px; padding: 10px 12px; border-radius: 8px; background: #f6f7f8; }
-.run-details dt, .run-details dd { margin: 0; overflow-wrap: anywhere; }
-.run-details dd { text-align: right; color: #3c4147; font-variant-numeric: tabular-nums; }
