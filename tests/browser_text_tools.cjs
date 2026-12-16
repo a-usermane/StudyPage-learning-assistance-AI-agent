@@ -40,8 +40,14 @@ const path = require('node:path');
     await menu.click();await menuPanel.waitFor({state:'hidden'});
     await page.mouse.move(1350,900);await menu.hover();
     await page.waitForSelector('.menu-preview #course-menu');
-    await page.click('#menu-new');
+    await page.keyboard.press('Escape');
     await menuPanel.waitFor({state:'hidden'});
+    // Exercise the retained legacy upload flow without opening a native folder picker.
+    await page.evaluate(async () => {
+      const {UploadDialog} = await import('/static/components/uploads.js');
+      const dialog = new UploadDialog(async course => { location.hash = '#/courses/' + course.id; }, async () => {});
+      dialog.open();
+    });
     await page.fill('#course-name','Probability UI '+Date.now());
     await page.setInputFiles('#course-files',[
       {name:'probability.txt',mimeType:'text/plain',buffer:Buffer.from('🙂 Gradient descent. The PDF integrates to one. Continuous probability distributions.')},

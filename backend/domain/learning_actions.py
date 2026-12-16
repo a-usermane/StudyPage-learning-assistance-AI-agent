@@ -68,10 +68,18 @@ ACTIONS = {
     LearningAction.EXPLAIN_DETAIL: ActionPolicy(
         "详细解释选区",
         ContextPolicy(local_chars=2000, include_overview=True, include_source=True, history_turns=2,
-                      allowed_tools=DOCUMENT_TOOLS, allowed_skills=frozenset({"course-concepts"})),
+                      allowed_tools=DOCUMENT_TOOLS, allowed_skills=frozenset({"course-concepts", "formula-derivation"})),
         needs_selection=True, document_tools_only=True, demo_action="explain",
     ),
     LearningAction.SUMMARY: ActionPolicy(
         "总结当前页", ContextPolicy(page_chars=3000, direct=True), source_kind="document",
     ),
 }
+
+
+WORKFLOWS = {
+    "ask": "course_qa", "translate": "direct_translation",
+    "explain": "contextual_explanation", "explain_detail": "contextual_explanation",
+    "summary": "page_summary", "course_overview": "course_overview", "study_plan": "study_plan",
+}
+COURSE_GENERATORS = frozenset(WORKFLOWS.keys() - ACTIONS.keys())

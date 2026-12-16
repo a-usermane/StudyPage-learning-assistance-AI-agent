@@ -83,7 +83,7 @@ class AgentTests(unittest.IsolatedAsyncioTestCase):
         self.otherdoc = self.library.import_document(self.other,"secret.txt","other",io.BytesIO(b"secret course content"))['id']
         self.addCleanup(patch.stopall)
         patch.dict(os.environ,{"STUDY_API_KEY":"fake-not-a-real-key"}).start()
-        self.registry = LocalProfileRegistry(ROOT)
+        self.registry = LocalProfileRegistry(ROOT, extension_dir=self.root / 'isolated-extensions')
         self.retriever = SQLiteRetriever(repo)
         self.mcp = MCPConnections()
         self.gateway = TestGateway()
@@ -125,6 +125,13 @@ class AgentTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(errors,errors)
         done = next(e.data for e in events if e.type=='done')
         self.assertEqual(done['mode'],'live')
+        summary = done['run_summary']
+        self.assertEqual(self.library.history(self.course)[-1]['run_summary'], summary)
+        self.assertEqual(summary['model_calls'], 2)
+        self.assertEqual([e.data["status"] for e in events if e.type == "tool"], ["running", "success"])
+        self.assertEqual(summary["steps"][0]["name"], "search_documents")
+        self.assertLessEqual(summary["estimated_input"], summary["input_limit"])
+        self.assertNotIn("gradient descent", json.dumps(summary))
         self.assertEqual(done['citations'][0]['document_id'],self.doc)
         self.assertTrue(any(e.type=='tool' for e in events))
         self.assertEqual(len(self.library.history(self.course)),2)
@@ -194,7 +201,19 @@ class AgentTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse([e.data for e in events if e.type=='error'],events)
         self.assertTrue(any(e.type=='tool' and e.data['name']=='read_file' for e in events))
         self.assertEqual([e.data["id"] for e in events if e.type == "skill"], ["course-concepts"])
-        tools = await self.mcp.tools(self.registry.snapshot(),['terminology'])
+        snap = self.registry.snapshot()
+        snap.mcp['terminology']['enabled'] = True
+        self.mcp.invalidate('terminology')
+        with patch.object(self.mcp, '_discover', wraps=self.mcp._discover) as discover:
+            tools = await self.mcp.tools(snap,['terminology'])
+            again = await self.mcp.tools(snap,['terminology'])
+            self.assertIsNot(again[0][1], tools[0][1])
+            self.assertEqual(discover.await_count, 1)
+            await self.mcp.tools(snap,['terminology'], refresh=True)
+            self.assertEqual(discover.await_count, 2)
+            snap.mcp['terminology']['tools'] = ['not_allowed']
+            self.assertEqual(await self.mcp.tools(snap,['terminology']), [])
+            self.assertEqual(discover.await_count, 3)
         self.assertTrue(tools)
         result = await self.mcp.call(tools[0][1],{'term':'gradient descent'})
         self.assertIn('梯度下降',str(result))
@@ -224,7 +243,9 @@ class AgentTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(observed)
             for prompt in observed:
                 self.assertLess(prompt.index('UNIQUE_SECOND_MARKER'), prompt.index('UNIQUE_FIRST_MARKER'))
-                self.assertNotIn('/skills/course-concepts/', prompt)
+                self.assertIn('/skills/course-concepts/SKILL.md', prompt)
+                self.assertNotIn('/skills/second/SKILL.md', prompt)
+                self.assertEqual(prompt.count('UNIQUE_FIRST_MARKER'), 1)
             self.assertNotIn('UNIQUE_SECOND_MARKER', str(self.sessions.load(ctx.thread_id)))
             observed.clear()
             _, events = await self.collect(self.request())
@@ -243,6 +264,91 @@ class AgentTests(unittest.IsolatedAsyncioTestCase):
         _, events = await self.collect(self.request(skill_ids=('long',)))
         self.assertEqual(events[-1].type, 'error')
         self.assertIn('Skill', events[-1].data['detail'])
+
+    async def test_manual_and_automatic_skills_share_one_turn(self):
+        from backend.service.skills import SkillManagementService
+        registry = LocalProfileRegistry(ROOT, extension_dir=self.root / 'mixed-skills')
+        self.learning.registry = registry
+        manager = SkillManagementService(registry)
+        def mode(name, value):
+            manager.save(manager.list()['version'], name, operation='edit', mode=value)
+
+        mode('course-concepts', 'manual')
+        mode('problem-solving', 'off')
+        manager.save(manager.list()['version'], 'extra', operation='create', mode='auto',
+                     content=dict(display_name='', description='EXTRA_DESCRIPTION',
+                                  instructions='EXTRA_BODY', references={}))
+        snap = registry.snapshot()
+        main = snap.skills['course-concepts']
+        math = snap.skills['formula-derivation']
+        paths = ['course-concepts/references/learning.md', 'formula-derivation/SKILL.md',
+                 'formula-derivation/SKILL.md', 'formula-derivation/references/notation.md',
+                 'problem-solving/SKILL.md']
+        seen = []
+        def read(model, messages):
+            seen.append(messages)
+            n = len(seen) - 1
+            if n == len(paths):
+                return AIMessage(content='ok')
+            return AIMessage(content='', tool_calls=[dict(name='read_file', id=f'read{n}',
+                             type='tool_call', args=dict(file_path='/skills/' + paths[n]))])
+        with patch.object(TestModel, 'answer', read):
+            ctx, events = await self.collect(self.request(skill_ids=('course-concepts',)))
+        self.assertEqual(events[-1].type, 'done', events)
+        self.assertEqual([(e.data['id'],e.data['source']) for e in events if e.type=='skill'],
+                         [('course-concepts','manual'), ('formula-derivation','auto')])
+        system = seen[0][0].content
+        self.assertEqual(system.count(main['instructions']), 1)
+        self.assertIn(snap.prompts['skill_routing'], system)
+        self.assertIn(math['description'], system)
+        self.assertNotIn(math['instructions'], system)
+        self.assertIn('EXTRA_DESCRIPTION', system)
+        self.assertNotIn('EXTRA_BODY', system)
+        self.assertNotIn('problem-solving', system)
+        results = [m for m in seen[-1] if m.type=='tool']
+        self.assertIn(main['files']['references/learning.md'].splitlines()[0], results[0].content)
+        self.assertIn(math['instructions'].strip().splitlines()[0], results[1].content)
+        self.assertLess(len(results[2].content),len(results[1].content))
+        self.assertIn(math['files']['references/notation.md'].splitlines()[0], results[3].content)
+        self.assertEqual(results[4].status, 'error')
+        history = self.library.history(self.course)
+        self.assertEqual([[s['id'] for s in row['skills']] for row in history],
+                         [['course-concepts'],['formula-derivation']])
+        mode('formula-derivation', 'manual')
+        mode('extra', 'off')
+        following = self.learning.prepare(self.request())
+        self.assertFalse(following.skill_plan.readable_ids)
+        self.assertNotIn(snap.prompts['skill_routing'], following.prompt)
+        following.session = self.sessions.load(ctx.thread_id)
+        self.assertNotIn(math['instructions'].strip().splitlines()[0], str(self.runtime.history(following)))
+        self.assertIn('formula-derivation', ctx.skill_plan.discoverable_ids)
+        self.assertFalse(self.learning.prepare(self.request(skill_ids=('course-concepts',))).skill_plan.discoverable_ids)
+
+    async def test_skill_routing_snapshot_scope_and_standalone_selection(self):
+        from backend.service.skills import SkillManagementService
+        from backend.dp.skill_runtime import SkillWorkspace
+        for folder in ('config', 'prompts', 'plugins', 'skills'):
+            shutil.copytree(ROOT/folder, self.root/folder)
+        registry = self.learning.registry = LocalProfileRegistry(self.root)
+        manager = SkillManagementService(registry)
+        for name in ('formula-derivation', 'problem-solving'):
+            manager.save(manager.list()['version'], name, operation='edit', mode='off')
+        request = self.request(skill_ids=('course-concepts',))
+        old = self.learning.prepare(request)
+        marker = 'NEW_ROUTING_RULE'
+        registry.save_prompt('skill_routing', marker, old.snapshot.version)
+        self.assertNotIn(marker, SkillWorkspace(old).prompt)
+        current = self.learning.prepare(request)
+        workspace = SkillWorkspace(current)
+        self.assertEqual(current.skill_plan.readable_ids, ('course-concepts',))
+        self.assertFalse(workspace.automatic)
+        self.assertEqual(workspace.prompt.count(marker), 1)
+        self.assertIn(current.snapshot.skills['course-concepts']['instructions'], workspace.prompt)
+        self.assertFalse(any('/formula-derivation/' in path for path in workspace.files))
+        for action in ('translate', 'explain', 'summary'):
+            ctx = self.learning.prepare(self.request(action=action, selected_text='Gradient' if action!='summary' else '',persist=False))
+            self.assertNotIn(marker, ctx.prompt)
+            self.assertFalse(ctx.skill_plan.readable_ids)
 
     async def test_plugin_prompts_are_per_run_and_not_replayed(self):
         from backend.service.plugins import PluginManagementService
@@ -283,7 +389,8 @@ class AgentTests(unittest.IsolatedAsyncioTestCase):
         file = self.root/'plugins/academic-helper/plugin.yaml'
         file.write_text(file.read_text(encoding='utf-8').replace('enabled: true','enabled: false'),encoding='utf-8')
         registry.reload()
-        self.assertEqual(registry.snapshot().profiles['ask']['skills'],[])
+        self.assertCountEqual(registry.snapshot().profiles['ask']['skills'],
+                              ['course-concepts', 'problem-solving', 'formula-derivation'])
         self.assertFalse(registry.snapshot().mcp['terminology']['enabled'])
 
     async def test_demo_explicit_and_live_failure_never_demo(self):
@@ -465,6 +572,7 @@ class AgentTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse([e.data for e in events if e.type=='error'],events)
         stored = self.sessions.load(context.thread_id)
         self.assertLess(len(stored.messages),len(history))
+        self.assertTrue(events[-1].data["run_summary"]["compressed"])
         self.assertTrue(any(p.startswith('/conversation_history/') for p in stored.artifacts))
         streamed = ''.join(e.data['text'] for e in events if e.type == 'delta')
         self.assertNotIn('用户正在学习梯度下降，偏好中文解释。', streamed)
@@ -529,9 +637,13 @@ class AgentTests(unittest.IsolatedAsyncioTestCase):
             if action == 'explain':
                 self.assertEqual(set(actual_tools), {'search_documents', 'read_pages'})
                 self.assertNotIn('/skills/course-concepts/', system)
+                self.assertNotIn(context.snapshot.prompts['skill_routing'], system)
             else:
                 self.assertIn('read_file', actual_tools)
                 self.assertIn('course-concepts', system)
+                self.assertIn('formula-derivation', system)
+                self.assertNotIn('problem-solving', system)
+                self.assertIn(context.snapshot.prompts['skill_routing'], system)
             first_humans = [m.content for m in messages if m.type == 'human']
             self.assertEqual(first_humans[:-1], [f'OLD_QUERY_{i}' for i in range(4-turns, 4)])
             data = json.loads(first_humans[-1])['reference_data']

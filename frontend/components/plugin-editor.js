@@ -1,7 +1,7 @@
 import {node} from '../shared/dom.js';
 import {api} from '../services/client.js';
 import {extensions, change} from '../services/extensions.js';
-import {definitions} from '../services/prompt-settings.js';
+import {pluginPrompts} from '../services/prompt-settings.js';
 import {field, modal, button} from './extension-editor.js';
 import {checkbox} from './plugin-permissions.js';
 
@@ -125,7 +125,7 @@ export function editPlugin(detail,refresh,initial='概览') {
   const readSkills=resources(skills,'skills',doc,mark);
   const readServers=resources(mcp,'servers',doc,mark);
   prompts.append(node('p','muted','仅向对应功能追加规则。留空表示不追加。基础规则与输出格式优先。'));
-  const fields=definitions.slice(1).map(([key,label])=>[key,field(prompts,label,doc.prompts[key],4000,3)]);
+  const fields=pluginPrompts.map(([key,label])=>[key,field(prompts,label,doc.prompts[key],4000,3)]);
   activate(initial==='设置'?'概览':initial);
   footer.append(cancel,action('保存插件',async()=>{
     const content={id:id.value.trim(),name:name.value.trim()||id.value.trim(),version:semver.value.trim(),

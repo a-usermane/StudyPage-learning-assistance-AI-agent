@@ -3,6 +3,8 @@ from dataclasses import dataclass, field
 from typing import AsyncIterator, NotRequired, Protocol, TypedDict
 
 from .models import Message
+from .run_record import RunRecord
+from .skills import SkillInvocationPlan
 from .text_operations import SourceSnapshot
 
 class Citation(TypedDict):
@@ -108,6 +110,10 @@ class RunContext:
     session: "SessionState" = field(default_factory=lambda: SessionState())
     material_notice: str = ""
     loaded_skills: list[dict] = field(default_factory=list)
+    skill_plan: SkillInvocationPlan = field(default_factory=SkillInvocationPlan)
+    evidence_version: str = ""
+    evidence_changed: bool = False
+    record: RunRecord = field(default_factory=RunRecord)
 
 
 @dataclass(frozen=True)
@@ -115,6 +121,7 @@ class SessionState:
     messages: list[dict] = field(default_factory=list)
     summary: str = ""
     artifacts: dict = field(default_factory=dict)
+    evidence_version: str = ""
 
 
 @dataclass(frozen=True)
@@ -137,6 +144,7 @@ class StoredReply:
     version: str
     transferred: bool = False
     skills: tuple[dict, ...] = ()
+    run_summary: dict | None = None
 
 
 @dataclass(frozen=True)

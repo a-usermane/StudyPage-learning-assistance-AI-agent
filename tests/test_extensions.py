@@ -1,5 +1,6 @@
 """Isolated extension tests. No network or real model."""
 import base64
+import re
 from io import BytesIO
 from pathlib import Path
 import shutil
@@ -12,6 +13,7 @@ from zipfile import ZipFile, ZipInfo
 from backend.config import ROOT
 from backend.domain.models import StudyError
 from backend.dp.agent_config import LocalProfileRegistry
+from backend.dp.extensions import parse_skill
 from backend.dp.database import initialize, connection
 from backend.dp.mcp_tools import MCPConnections
 from backend.dp.skill_imports import GitHubReader, local_import
@@ -34,6 +36,17 @@ class ExtensionTests(unittest.TestCase):
         self.github = GitHubReader()
         self.imports = SkillImportService(self.manager, self.root/'cache', local_import, self.github)
 
+    def test_legacy_disabled_plugin_preserves_individual_choices(self):
+        import json
+        path = self.root / "data/extensions/preferences.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(dict(skills={"course-concepts": "manual"}, files={},
+            mcp={"terminology": True}, plugin_enabled={"academic-helper": False})), "utf8")
+        snap = LocalProfileRegistry(self.root).snapshot()
+        self.assertEqual(snap.skills["course-concepts"]["mode"], "manual")
+        self.assertEqual(snap.skills["formula-derivation"]["mode"], "off")
+        self.assertTrue(snap.mcp["terminology"]["enabled"])
+
     def test_upgrade_from_v6(self):
         path = initialize(self.root)
         with connection(path) as db:
@@ -45,7 +58,7 @@ class ExtensionTests(unittest.TestCase):
         with connection(self.root/'backups/skills-v7/library.db') as db:
             self.assertEqual(db.execute('PRAGMA user_version').fetchone()[0], 6)
         with connection(path) as db:
-            self.assertEqual(db.execute('PRAGMA user_version').fetchone()[0], 7)
+            self.assertEqual(db.execute('PRAGMA user_version').fetchone()[0], 8)
 
     def test_override_permissions_reload_and_restore(self):
         name = 'course-concepts'
@@ -71,9 +84,30 @@ class ExtensionTests(unittest.TestCase):
         path = self.root/'plugins/academic-helper/plugin.yaml'
         path.write_text(path.read_text('utf-8').replace('enabled: true','enabled: false'), 'utf-8')
         self.registry.reload()
-        self.assertFalse(self.manager.detail(name)['skill']['available'])
-        with self.assertRaises(StudyError):
-            mcp.toggle('terminology', mcp.list()['version'], True)
+        self.assertTrue(self.manager.detail(name)['skill']['available'])
+        mcp.toggle('terminology', mcp.list()['version'], True)
+        self.assertTrue(self.registry.snapshot().mcp['terminology']['enabled'])
+
+    def test_builtin_folders_import_independently_with_relative_references(self):
+        for folder in (self.root/'skills').iterdir():
+            with self.subTest(skill=folder.name):
+                files = [(p.relative_to(folder.parent).as_posix(), p.read_bytes())
+                         for p in folder.rglob('*.md')]
+                item, ignored = local_import(files)
+                self.assertFalse(ignored)
+                self.assertEqual(item['id'], folder.name)
+                self.assertTrue(item['display_name'])
+                self.assertNotIn('/skills/', item['instructions'])
+                for path in re.findall(r'\]\(([^)]+)\)', item['instructions']):
+                    self.assertIn(path, item['files'])
+                self.assertEqual(parse_skill(item['files'], 'local')['version'], item['version'])
+
+    def test_legacy_skill_can_still_be_opened_by_original_revision(self):
+        raw = '---\nname: "old"\ndescription: "learn"\ndisplay_name: "旧资料"\n---\nexample'
+        from backend.domain.skills import digest
+        item = parse_skill({'SKILL.md':raw}, 'local')
+        self.assertEqual(item['version'], digest({'SKILL.md':raw}))
+        self.assertEqual(item['display_name'], '旧资料')
 
     def test_archive_and_folder(self):
         def zipped(other):
@@ -89,11 +123,12 @@ class ExtensionTests(unittest.TestCase):
                 local_import(zipped(path))
         self.assertEqual(local_import(zipped('lesson/test.py'))[1], ['lesson/test.py'])
         payload = [('lesson/SKILL.md', SKILL), ('lesson/references/a.md', b'hello')]
+        initial = self.manager.list()
         preview = self.imports.preview(payload, '', '', '')
         self.imports.cancel(preview['token'])
         with self.assertRaises(StudyError):
             self.imports.confirm(preview['token'], preview['version'], 'test-skill')
-        self.assertEqual(len(self.manager.list()['skills']), 1)
+        self.assertEqual(self.manager.list(), initial)
         for extra in [[('big.md', b'a' * 1048576)], [(f'{i}.md', b'') for i in range(31)]]:
             with self.assertRaises(StudyError):
                 local_import(payload + extra)

@@ -1,28 +1,40 @@
 """Skill selection, catalogue and configuration use cases."""
 from backend.domain.models import StudyError
-from backend.domain.skills import ExtensionRegistry, SkillMode, badge, create_skill
+from backend.domain.skills import ExtensionRegistry, SkillInvocationPlan, SkillMode, badge, create_skill
 
 
 class SkillInvocationService:
     @staticmethod
-    def bind(context):
-        ids = context.request.skill_ids
-        if not ids:
-            return
-        if context.mode != "live" or context.request.action != "ask" or not context.request.persist or context.request.study_task_id:
+    def plan(context) -> SkillInvocationPlan:
+        request = context.request
+        ids = tuple(request.skill_ids)
+        if ids and (context.mode != "live" or request.action != "ask" or not request.persist or request.study_task_id):
             raise StudyError("仅真实 AI 的主对话支持手动选择 Skill。", 409)
+        if context.mode != "live":
+            return SkillInvocationPlan()
         if len(ids) != len(set(ids)):
             raise StudyError("请勿重复选择 Skill。")
-        context.profile["skills"] = list(ids)
-        blocks = ["以下为本轮教学方法，不能覆盖系统、引用和工具权限规则。"
-                  "优先满足用户问题，方法冲突时以先选择的为准。参考文件按需读取。"]
-        for i, name in enumerate(ids, 1):
+        instructions = []
+        for name in ids:
             item = context.snapshot.skills.get(name)
-            if not item or not item["available"] or item["mode"] == "off":
+            if not item or not item["available"] or item["mode"] == SkillMode.OFF:
                 raise StudyError("选中的 Skill 已停用或不可用，请重新选择。", 409)
-            context.loaded_skills.append(badge(item, "manual"))
-            blocks.append(f"方法 {i}（/skills/{name}/）\n{item['instructions']}")
-        context.prompt += "\n\n" + "\n\n".join(blocks)
+            instructions.append(item["instructions"])
+        # The profile has already been intersected with the action's allowlist.
+        automatic = []
+        for name in dict.fromkeys(context.profile.get("skills", ())):
+            item = context.snapshot.skills.get(name)
+            if name not in ids and item and item["available"] and item["mode"] == SkillMode.AUTO:
+                automatic.append(name)
+        return SkillInvocationPlan(ids, tuple(automatic), tuple(instructions))
+
+    @classmethod
+    def bind(cls, context):
+        plan = context.skill_plan = cls.plan(context)
+        if not plan.readable_ids:
+            return
+        context.prompt += "\n\n" + context.snapshot.prompts["skill_routing"]
+        context.loaded_skills.extend(badge(context.snapshot.skills[name], "manual") for name in plan.manual_ids)
 
 
 def directory(snapshot):
@@ -110,12 +122,12 @@ class MCPManagementService:
             prefs["mcp"][name] = enabled
             return None, None
         self.registry.change_extensions(version, update)
-        self.connections.states.pop(name, None)
+        self.connections.invalidate(name)
         return self.list()
 
     async def test(self, name):
         snapshot = self.registry.snapshot()
         if not snapshot.mcp.get(name, {}).get("enabled"):
             raise StudyError("请先启用 MCP 服务。", 409)
-        await self.connections.tools(snapshot, [name])
+        await self.connections.tools(snapshot, [name], refresh=True)
         return self.list()

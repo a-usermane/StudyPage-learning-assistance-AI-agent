@@ -1,8 +1,11 @@
+schema_version: 2
 id: academic-helper
-version: 1.0.0
-description: 提供课程概念讲解方法和本地专业术语查询工具。
-enabled: true
-skills: [course-concepts]
-mcp: [terminology]
-# 插件可以提供 profiles 覆盖；名称冲突会单独禁用该插件。
-profiles: {}
+name: academic-helper
+version: 2.0.0
+description: 示例插件，引用独立的教学 Skill 和术语服务。各项能力可分别启停。
+skills:
+  bundled: []
+  references: [course-concepts, formula-derivation, problem-solving]
+mcp:
+  bundled: []
+  references: [terminology]

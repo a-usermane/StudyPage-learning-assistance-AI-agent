@@ -1,3 +1,4 @@
+import {progressLabel} from './run-summary.js';
 import {$, notify, positionFloating} from '../shared/dom.js';
 import {post, coursePath} from '../services/client.js';
 import {state} from '../state/store.js';
@@ -103,10 +104,12 @@ export class SelectionTools {
     if (action === 'ask' && !question) return notify('请输入问题。', true);
     this.cancelRequest();
     const tab = popup.current;
-    tab.status = 'loading'; tab.error = ''; tab.progress = ''; this.render();
+    tab.stage = '正在准备上下文…'; tab.status = 'loading'; tab.error = ''; tab.progress = ''; this.render();
     const requestAction = action === 'explain' && tab.detailed ? 'explain_detail' : action;
     const run = this.agentRun.start(popup.courseId, popup.source, {action: requestAction, question,
       session_id: popup.sessionId, persist: false, mode: state.agentMode, offline_snapshot: state.offlineSnapshot}, event => {
+      const label = progressLabel(event);
+      if (label) { tab.stage = label; this.render(); }
       if (event.type === 'start') tab.mode = event.data.mode;
       if (event.type === 'delta') { tab.progress += event.data.text; this.render(); }
     });

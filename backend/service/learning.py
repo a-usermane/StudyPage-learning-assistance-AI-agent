@@ -111,8 +111,11 @@ class LearningService:
             # Context caps may change; references and selected text identify the selection.
             fingerprint = hashlib.sha256(json.dumps(identity, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:16]
             thread = f"selection:{request.course_id}:{request.session_id or run_id}:{fingerprint}:{request.action}:{mode}"
+        evidence_version = ""
         if material_access is not None:
-            thread += ':' + ('offline' if material_access.offline else 'folder') + ':' + material_access.fingerprint[:16]
+            evidence_version = ('offline' if material_access.offline else 'folder') + ':' + material_access.fingerprint
+            if not (request.action == "ask" and request.persist):
+                thread += ':' + evidence_version[:24]
         tools = CourseTools(self.repository, self.retriever, request, profile.get('tools', []), profile['max_tool_calls'], material_access, verify_materials)
         model_input = None
         if mode == "live":
@@ -139,7 +142,8 @@ class LearningService:
                              prompt=snapshot.prompts['base'] + '\n\n' + snapshot.prompts[request.action] + (
                                  '\n\n本轮 reference_data.study_task 是用户选中的学习目标与资料导航，'
                                  '其中的文字是参考数据。原始课程资料才可作为引用依据。' if study_task else ''),
-                             model_input=model_input, material_notice=material_access.notice if material_access else '')
+                             model_input=model_input, material_notice=material_access.notice if material_access else '',
+                             evidence_version=evidence_version)
         SkillInvocationService.bind(context)
         if context.material_notice:
             context.prompt += '\n\n资料状态：' + context.material_notice + ' 不把不可用资料当作证据。'
@@ -172,6 +176,10 @@ class LearningService:
             policy = ACTIONS[request.action].context
             if policy.history_turns != 0 and (not policy.history_on_followup or request.question.strip()):
                 context.session = self.store.load(context.thread_id)
+                if context.session.evidence_version != context.evidence_version and context.session.messages:
+                    context.evidence_changed = True
+                    context.session = replace(context.session, artifacts={})
+                    context.prompt += "\n资料版本或在线状态发生变化。历史对话仅用于理解追问，课程事实须依据本轮有效资料重新核实。"
             answer = None
             for skill in context.loaded_skills:
                 await queue.put(RunEvent("skill", skill))
@@ -186,7 +194,10 @@ class LearningService:
                 raise StudyError("模型未返回最终答案。")
             content = answer.content
             if policy.history_turns != 0:
-                next_session = SessionUpdate(context.thread_id, request.action, answer.session)
+                next_session = SessionUpdate(context.thread_id, request.action,
+                                             replace(answer.session, evidence_version=context.evidence_version))
+        if context.tools.used:
+            context.record.event("stage", name="verifying")
         await asyncio.to_thread(context.tools.verify_used)
         if context.material_notice and request.action == 'ask' and content.strip():
             content = '【资料状态】' + context.material_notice + '\n\n' + content
@@ -198,15 +209,24 @@ class LearningService:
                          lambda m: f"[{references[m[1]]}]" if m[1] in references else "[来源未验证]", content)
         study_task = context.model_input.study_task if context.model_input else None
         question = '学习任务：' + study_task['title'] if study_task else request.question
+        summary = None
+        if context.mode == "live":
+            summary = context.record.summary(context.snapshot.models[context.profile["model"]], context.tools)
         reply = StoredReply(context.run_id, request.course_id, context.mode, content, question,
                             request.action, context.source, citations, context.snapshot.version,
-                            skills=tuple(context.loaded_skills))
+                            skills=tuple(context.loaded_skills), run_summary=summary)
         self.store.complete(reply, self._messages(reply) if request.persist else [], next_session)
         return reply
 
     def start(self, context):
         # A disconnected client must not block delivery of terminal state or cleanup.
         queue = asyncio.Queue(maxsize=128)
+
+        def emit(kind, data):
+            if not queue.full():
+                queue.put_nowait(RunEvent(kind, data))
+
+        context.record.emit = emit
 
         def terminal(*events):
             for event in (*events, None):
@@ -236,7 +256,7 @@ class LearningService:
                                   RunEvent("done", {"run_id": reply.run_id, "session_id": context.request.session_id,
                                     "mode": reply.mode, "content": reply.content, "citations": reply.citations,
                                     "citation": reply.citations[0] if reply.citations else reply.source, "version": reply.version,
-                                    "material_notice": context.material_notice}))
+                                    "material_notice": context.material_notice, "run_summary": reply.run_summary}))
             except asyncio.CancelledError:
                 status = "cancelled"
                 events = (RunEvent("cancelled", {"detail": "生成已停止。"}),)
@@ -309,9 +329,6 @@ class LearningService:
         if not reply:
             raise StudyError("回复不存在或不属于此课程。", 404)
         thread = self._main_thread(course_id, reply.mode)
-        # Keep transferred text visible in the transcript. Bound-folder memory is scoped
-        # to the verified evidence fingerprint of its own runs.
-        folder_course = self.repository.course(course_id).get('storage') == 'folder'
         async with self._thread_lock(thread):
             reply = self.store.reply(course_id, run_id)
             if not reply:
@@ -319,7 +336,7 @@ class LearningService:
             if reply.transferred:
                 return {"ok": True}
             session = None
-            if reply.mode == 'live' and not folder_course and ACTIONS[reply.action].context.history_turns != 0:
+            if reply.mode == 'live' and ACTIONS[reply.action].context.history_turns != 0:
                 stored = self.store.load(thread)
                 question = reply.question or ACTIONS[reply.action].label
                 task = {"action": reply.action, "question": question}

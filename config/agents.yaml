@@ -8,7 +8,7 @@ profiles:
     workflow: course_qa
     prompt: prompts/course-qa.md
     tools: [list_documents, search_documents, read_pages, terminology]
-    skills: [course-concepts]
+    skills: [course-concepts, formula-derivation, problem-solving]
   translate:
     workflow: direct_translation
     prompt: prompts/translate.md
@@ -23,7 +23,7 @@ profiles:
     workflow: contextual_explanation
     prompt: prompts/explain-detail.md
     tools: [search_documents, read_pages]
-    skills: [course-concepts]
+    skills: [course-concepts, formula-derivation]
   course_overview:
     workflow: course_overview
     prompt: prompts/course-overview.md

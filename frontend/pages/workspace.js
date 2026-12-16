@@ -1,3 +1,4 @@
+import {progressLabel} from '../components/run-summary.js';
 import {$, node, notify, categories, locationLabel} from '../shared/dom.js';
 import {api, post, coursePath} from '../services/client.js';
 import {state, preference, remember} from '../state/store.js';
@@ -217,7 +218,8 @@ export class Workspace {
     if (chosen.length) prompt.append(tags(chosen));
     prompt.append(node('div', 'message-body', question || (action === 'summary' ? '总结当前页' : '课程问题')));
     const article = node('article', 'message assistant');
-    const progress = node('div', 'muted', '正在生成…'), body = node('div', 'message-body', '');
+    const progress = node('div', 'muted', '正在准备上下文…'), body = node('div', 'message-body', '');
+    progress.setAttribute('role', 'status');
     article.append(progress, body);
     const messages = $('messages');
     messages.append(prompt, article);
@@ -238,7 +240,8 @@ export class Workspace {
         renderTimer ??= setTimeout(paintReply, 80);
       }
       if (event.type === 'skill' && event.data.source === 'auto') article.append(tags([event.data]));
-      if (event.type === 'tool') progress.textContent = '正在调用：' + event.data.name;
+      const label = progressLabel(event);
+      if (label) progress.textContent = label;
       if (event.type === 'start' && studyTaskId) this.studyPlan.refresh();
       if (event.type === 'start') progress.textContent = event.data.material_notice || (event.data.mode === 'demo' ? '演示模式，未连接 AI' : '正在生成…');
       messages.scrollTop = messages.scrollHeight;
@@ -260,7 +263,7 @@ export class Workspace {
         progress.textContent = error.message; notify(error.message, true);
         const retry = node('button', 'quiet', '重试');
         retry.onclick = () => {
-          if (this.chatRun.busy) return;
+          if (this.chatRun.busy || state.course?.id !== courseId) return;
           prompt.remove(); article.remove();
           this.send(action, question, location, studyTaskId, chosen);
         };

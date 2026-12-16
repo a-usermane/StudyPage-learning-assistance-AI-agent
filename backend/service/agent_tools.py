@@ -30,8 +30,11 @@ class CourseTools:
             self.verify_materials(dict(self.used))
 
     def accept(self, rows, limit=6000, *, record=True):
-        result, used = [], 0
+        result, used, seen = [], 0, set()
         for row in rows:
+            if row["id"] in seen:
+                continue
+            seen.add(row["id"])
             if used >= limit:
                 break
             row = dict(row)

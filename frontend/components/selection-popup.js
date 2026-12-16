@@ -61,7 +61,7 @@ export class SelectionPopup {
     $('popup-quote').textContent = source.selected_text;
     $('popup-quote-summary').textContent = $('popup-original').open ? '收起原文与来源' : '展开原文与来源';
     const displayContent = content => content?.replace(/^演示模式，未连接 AI\s*/, '') || '';
-    $('popup-answer').textContent = current.status === 'loading' ? (current.progress || '正在生成回复…')
+    $('popup-answer').textContent = current.status === 'loading' ? (current.progress || current.stage || '正在生成回复…')
       : current.error || displayContent(result?.content) || '点击下方输入框，提出关于这段内容的问题。';
     $('popup-answer').classList.toggle('is-hint', !result && !current.error);
     $('popup-answer').setAttribute('aria-busy', String(current.status === 'loading'));

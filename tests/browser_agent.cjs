@@ -31,6 +31,15 @@ const path = require('node:path');
     assert.equal(await page.locator('.message.assistant .demo-badge').count(),0);
     const citations=await page.locator('.message.assistant .source-button').count();
     assert.ok(citations>0);
+    const details = page.locator('.message.assistant .run-details').first();
+    assert.equal(await details.evaluate(el => el.open), false);
+    await details.locator('summary').click();
+    assert.match(await details.innerText(), /上下文峰值（估算）/);
+    assert.match(await details.innerText(), /搜索课程资料/);
+    await page.reload();
+    await page.waitForSelector('#viewer .plain-text');
+    await details.waitFor();
+    assert.equal(await details.evaluate(el => el.open), false);
     await page.click('#translation-toggle');
     await page.evaluate(()=>{
       const walker=document.createTreeWalker(document.querySelector('#viewer'),NodeFilter.SHOW_TEXT);

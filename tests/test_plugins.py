@@ -85,7 +85,7 @@ class PluginTests(unittest.TestCase):
         with self.assertRaises(StudyError):
             self.save("delete")
         self.save("toggle", enabled=False)
-        self.assertTrue(self.snap().mcp["terminology"]["enabled"])
+        self.assertFalse(self.snap().mcp["terminology"]["enabled"])
         self.assertNotIn("SECOND_MARK", self.snap().prompts["ask"])
         self.save("toggle", enabled=True)
         self.save("delete", "other")
@@ -105,6 +105,7 @@ class PluginTests(unittest.TestCase):
             dict(skill_refs=["missing"]),
             dict(skills={"course-concepts": self.doc["skills"]["derive"]}, skill_refs=[]),
             dict(prompts={"base": "override"}),
+            dict(prompts={"skill_routing": "override"}),
             dict(prompts={"ask": "x" * 4001}),
         ]:
             with self.assertRaises(StudyError):
@@ -113,7 +114,7 @@ class PluginTests(unittest.TestCase):
         with self.assertRaises(StudyError):
             SkillManagementService(self.registry).save(version, "derive", operation="delete")
         self.save("toggle", "academic-helper", enabled=False)
-        self.assertFalse(self.snap().skills["derive"]["available"])
+        self.assertTrue(self.snap().skills["derive"]["available"])
         self.save("restore", "academic-helper")
         self.assertTrue(self.snap().skills["derive"]["available"])
         old = self.snap().plugin_docs["academic-helper"]
@@ -124,7 +125,7 @@ class PluginTests(unittest.TestCase):
         file.write_text("{}", "utf-8")
         self.registry.reload()
         self.assertTrue(self.manager.detail("math")["plugin"]["error"])
-        self.assertTrue(self.snap().mcp["terminology"]["enabled"])
+        self.assertFalse(self.snap().mcp["terminology"]["enabled"])
 
     def test_package_and_pinned_import(self):
         self.install()

@@ -35,7 +35,7 @@ class MarkdownTestModel(TestModel):
         async for part in super()._astream(messages, **kwargs):
             yield part
             if part.message.content.startswith('### Mark'):
-                await asyncio.sleep(0.35)
+                await asyncio.sleep(0.9)
 
 
 class BrowserGateway(TestGateway):

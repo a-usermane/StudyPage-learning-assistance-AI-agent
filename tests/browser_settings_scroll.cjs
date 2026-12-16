@@ -28,7 +28,7 @@ const assert = require('node:assert/strict');
    await panel.focus();
    await page.keyboard.press('Control+End');
    await page.waitForFunction(()=>{const el=document.querySelector('#settings-page');return el.scrollTop+el.clientHeight>=el.scrollHeight-2;},null,{timeout:4000});
-   await page.waitForFunction(()=>{const r=document.querySelector('#prompt-save-summary').getBoundingClientRect();return r.top>=0&&r.bottom<=innerHeight;});
+   await page.waitForFunction(()=>{const r=document.querySelector('#prompt-save-course_overview').getBoundingClientRect();return r.top>=0&&r.bottom<=innerHeight;});
    const after=await page.locator('.topbar').boundingBox();
    assert.equal(before.y,after.y);
    assert.equal(await page.evaluate(()=>document.scrollingElement.scrollTop),0);

@@ -15,18 +15,19 @@ from backend.dp.plugin_security import protect
 from backend.dp.extensions import LocalExtensions, apply_preferences
 from backend.domain.models import StudyError
 from backend.domain.agent import ConfigSnapshot
-from backend.domain.learning_actions import ACTIONS, LearningAction
+from backend.domain.learning_actions import ACTIONS, LearningAction, WORKFLOWS, COURSE_GENERATORS
+from backend.dp.tool_registry import BUILTINS
 
-COURSE_GENERATORS = {"course_overview", "study_plan"}
-WORKFLOWS = {"course_qa", "direct_translation", "contextual_explanation", "page_summary", "course_overview"}
-TOOLS = {"list_documents", "search_documents", "read_pages", "search_notes"}
+
+SYSTEM_PROMPTS = {"base": "prompts/base.md", "skill_routing": "prompts/skill-routing.md"}
+
 
 class LocalProfileRegistry:
     def __init__(self, root, workflows=None, tools=None, adapters=None, extension_dir=None):
         self.root = Path(root).resolve()
         self.extensions = LocalExtensions(extension_dir or self.root / "data/extensions")
-        self.workflows = set(workflows or WORKFLOWS)
-        self.tools = TOOLS | set(tools or ())
+        self.workflows = set(workflows or WORKFLOWS.values())
+        self.tools = set(BUILTINS) | set(tools or ())
         self.adapters = set(adapters or {"openai_compatible"})
         self.current = None
         self.last_error = None
@@ -128,7 +129,7 @@ class LocalProfileRegistry:
                 raise StudyError("配置已更新，请重新载入提示词后再保存。", 409)
             if not isinstance(content, str) or not content.strip() or len(content) > 20000 or "\x00" in content:
                 raise StudyError("提示词不能为空，且不能超过 20,000 个字符。")
-            relative = "prompts/base.md" if prompt_id == "base" else self.current.profiles[prompt_id]["prompt"]
+            relative = SYSTEM_PROMPTS.get(prompt_id) or self.current.profiles[prompt_id]["prompt"]
             target = self.path(relative)
             if not target.is_relative_to(self.path("prompts")) or target.suffix != ".md":
                 raise StudyError("仅允许编辑 prompts 目录中的 Markdown 提示词。")
@@ -137,7 +138,7 @@ class LocalProfileRegistry:
                     raise StudyError("该提示词已在本地文件中修改，请先重载本地配置再重新载入提示词。", 409)
                 candidate = self._load(prompt_overrides={target: content})
                 self._check_budget(candidate)
-                new_relative = "prompts/base.md" if prompt_id == "base" else candidate.profiles[prompt_id]["prompt"]
+                new_relative = SYSTEM_PROMPTS.get(prompt_id) or candidate.profiles[prompt_id]["prompt"]
                 if self.path(new_relative) != target:
                     raise StudyError("提示词配置路径已更改，请先重载本地配置。", 409)
             except StudyError:
@@ -221,8 +222,12 @@ class LocalProfileRegistry:
             if prompt_overrides and path in prompt_overrides:
                 return prompt_overrides[path]
             return self.read(relative)
+        system_prompts = {name: prompt_text(path) for name, path in SYSTEM_PROMPTS.items()}
+        routing = system_prompts["skill_routing"]
+        if not routing.strip() or len(routing) > 20000 or "\x00" in routing:
+            raise StudyError("Skill 调度提示词不能为空，且不能超过 20,000 个字符。")
         def validate_prompts(trial, active):
-            texts = {'base': prompt_text('prompts/base.md')}
+            texts = dict(system_prompts)
             texts.update({k:prompt_text(v['prompt']) for k,v in trial.items()})
             append_prompts(active, texts, trial, models)
         plugins, docs, grants, claimed = resolve(items, prefs, skills, mcp, profiles, validate, protect, validate_prompts)
@@ -232,7 +237,7 @@ class LocalProfileRegistry:
         enabled_skills, enabled_mcp = grants['skills'], grants['mcp']
         self._validate_profiles(profiles, models, skills, mcp)
         apply_preferences(skills, profiles, mcp, plugins, prefs, enabled_skills, enabled_mcp)
-        prompts = {"base": prompt_text("prompts/base.md")}
+        prompts = dict(system_prompts)
         for name, profile in profiles.items():
             prompts[name] = prompt_text(profile["prompt"])
             if name in ACTIONS:
@@ -259,9 +264,15 @@ class LocalProfileRegistry:
             raise StudyError('功能配置缺失或含未注册的功能。')
         for name, profile in profiles.items():
             workflow = profile.get('workflow')
-            allowed = {name} if name in COURSE_GENERATORS else self.workflows - COURSE_GENERATORS
+            allowed = {WORKFLOWS[name]}
+            if name not in COURSE_GENERATORS:
+                allowed &= self.workflows
+                if not ACTIONS[name].context.direct:
+                    allowed |= self.workflows - set(WORKFLOWS.values())
             if profile.get("model") not in models or workflow not in allowed:
                 raise StudyError("功能引用了未注册的模型或工作流。")
+            if set(mcp) & self.tools or len(profile.get("tools", [])) != len(set(profile.get("tools", []))):
+                raise StudyError("工具或 MCP 名称冲突。")
             if set(profile.get("tools", [])) - self.tools - set(mcp) or set(profile.get("skills", [])) - set(skills):
                 raise StudyError("功能引用了不存在的工具或 Skill。")
             for key, maximum in (("timeout", 1800 if name in COURSE_GENERATORS else 300), ("max_tool_calls", 20), ("max_steps", 60)):

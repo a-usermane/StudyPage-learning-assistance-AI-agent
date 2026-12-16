@@ -1,3 +1,4 @@
+import {runDetails} from './run-summary.js';
 import {$, node, notify, locationLabel} from '../shared/dom.js';
 import {api, coursePath} from '../services/client.js';
 import {registerTextBody} from '../services/text-sources.js';
@@ -58,7 +59,9 @@ export class Conversation {
         actions.append(this.sourceButton(message.source));
       }
       for (const citation of citations) actions.append(this.sourceButton(citation));
-      article.append(actions); container.append(article);
+      article.append(actions);
+      if (message.role === 'assistant' && message.run_summary) article.append(runDetails(message.run_summary));
+      container.append(article);
     }
     container.scrollTop = container.scrollHeight;
   }

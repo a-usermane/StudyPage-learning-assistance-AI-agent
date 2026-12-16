@@ -1,4 +1,5 @@
 """Identifiers and immutable-per-run Skill metadata, independent of the model SDK."""
+from dataclasses import dataclass
 from enum import StrEnum
 import hashlib
 import json
@@ -12,6 +13,18 @@ class SkillMode(StrEnum):
     AUTO = "auto"
     MANUAL = "manual"
     OFF = "off"
+
+
+@dataclass(frozen=True)
+class SkillInvocationPlan:
+    """Disjoint, ordered selections from the immutable snapshot of one run."""
+    manual_ids: tuple[str, ...] = ()
+    discoverable_ids: tuple[str, ...] = ()
+    manual_instructions: tuple[str, ...] = ()
+
+    @property
+    def readable_ids(self) -> tuple[str, ...]:
+        return self.manual_ids + self.discoverable_ids
 
 
 class ExtensionRegistry(Protocol):
@@ -41,7 +54,7 @@ def safe_path(path):
     return path
 
 
-def create_skill(name, display_name, description, instructions, references, origin="local"):
+def create_skill(name, display_name, description, instructions, references, origin="local", *, legacy_header=False):
     safe_name(name)
     for value, limit, label in ((display_name, 100, "显示名称"), (description, 1024, "功能描述"),
                                 (instructions, 20000, "指令")):
@@ -59,7 +72,11 @@ def create_skill(name, display_name, description, instructions, references, orig
         seen.add(path.casefold())
     header = {"name": name, "description": description.strip()}
     if display_name.strip():
-        header["display_name"] = display_name.strip()
+        # Keep existing revisions byte-identical when reopening the local store.
+        if legacy_header:
+            header["display_name"] = display_name.strip()
+        else:
+            header["metadata"] = {"display_name": display_name.strip()}
     # JSON string scalars are also valid YAML and cannot add new front matter keys.
     meta = "\n".join(f"{k}: {json.dumps(v, ensure_ascii=False)}" for k, v in header.items())
     files = {"SKILL.md": f"---\n{meta}\n---\n{instructions}", **references}

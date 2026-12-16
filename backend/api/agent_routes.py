@@ -45,7 +45,7 @@ def save_credentials(payload: CredentialRequest, request: Request):
     return request.app.state.agent_settings.save_api_key(payload.model_id, payload.api_key.get_secret_value())
 
 class PromptRequest(BaseModel):
-    prompt_id: LearningAction | Literal["base", "course_overview", "study_plan"]
+    prompt_id: LearningAction | Literal["base", "skill_routing", "course_overview", "study_plan"]
     content: str = Field(max_length=20000)
     expected_version: str
 

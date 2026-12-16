@@ -5,7 +5,7 @@ import {button} from '../components/extension-editor.js';
 import {editPlugin} from '../components/plugin-editor.js';
 import {importPlugin} from '../components/plugin-import.js';
 import {reviewService} from '../components/plugin-permissions.js';
-import {definitions, refreshPromptSettings} from '../services/prompt-settings.js';
+import {pluginPrompts, refreshPromptSettings} from '../services/prompt-settings.js';
 import {refreshAgentStatus} from '../services/agent-settings.js';
 
 const route='#/extensions/plugins';
@@ -135,7 +135,7 @@ function detail(panel,data,refresh) {
       body.append(link('查看所有服务 ↗','#/extensions/mcp'));
     }
     if(section==='提示词') {
-      for(const [id,label] of definitions)if(doc.prompts[id])body.append(node('strong','plugin-label',label),node('pre','',doc.prompts[id]));
+      for(const [id,label] of pluginPrompts)if(doc.prompts[id])body.append(node('strong','plugin-label',label),node('pre','',doc.prompts[id]));
       if(!p.prompts.length)body.append(node('p','muted','尚未添加补充提示词。'));
     }
     const actions=node('div','plugin-actions');

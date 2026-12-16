@@ -268,6 +268,33 @@ class FolderTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.client.get(path + '/original', params=new_params)).content, replacement)
         self.assertFalse((await self.client.get(path + '/pages/1', params=new_params)).json()['text'].strip())
 
+    async def test_live_sync_keeps_conversation_but_discards_previous_evidence(self):
+        from test_agent import TestModel
+        self.make_file("first.txt", "gradient descent OLD_EVIDENCE")
+        course = (await self.confirm(await self.preview(), ["first.txt"])).json()["course_id"]
+        registry = self.app.state.learning.registry
+        snap = registry.snapshot()
+        registry.current = replace(snap, models={k: dict(v, api_key="test") for k, v in snap.models.items()})
+        seen = []
+        original = TestModel.answer
+        def observe(model, messages):
+            seen.append(str([m for m in messages if m.type != 'system']))
+            return original(model, messages)
+
+        first = await self.run_course(course, mode="live", action="ask", question="FIRST_QUESTION")
+        self.assertIn("event: done", first.text)
+        self.make_file("first.txt", "gradient descent NEW_EVIDENCE")
+        self.make_file("second.txt", "gradient descent SECOND_PAGE")
+        sync = await self.confirm(await self.preview("sync", course), ["first.txt", "second.txt"])
+        self.assertEqual(sync.status_code, 200, sync.text)
+        with unittest.mock.patch.object(TestModel, "answer", observe):
+            second = await self.run_course(course, mode="live", action="ask", question="请继续")
+        self.assertIn("event: done", second.text)
+        self.assertIn("FIRST_QUESTION", seen[0])
+        self.assertNotIn("OLD_EVIDENCE", str(seen))
+        self.assertNotIn("[ref:", seen[0])
+        self.assertIn("NEW_EVIDENCE", seen[-1])
+
     async def test_live_retrieval_excludes_unsynced_documents_and_keeps_plan_progress(self):
         self.make_file('reading-a.txt', 'gradient descent in the lecture')
         changed = self.make_file('reading-b.txt', 'gradient descent in the exercises')

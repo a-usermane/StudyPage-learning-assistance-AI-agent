@@ -1,16 +1,23 @@
 import {$, node, notify} from '../shared/dom.js';
 import {api, post} from './client.js';
 
-export const definitions = [
-  ['base', '通用系统提示词', '适用于所有功能：回答语言、来源规范和通用规则。'],
+const systemPrompts = [
+  ['base', '通用系统提示词', '学习功能共用的回答语言、来源规范和通用规则。'],
+  ['skill_routing', 'Skill 调度提示词', '有可用 Skill 时，指导主对话和详细解释按需组合教学方法。调用权限由扩展设置和功能范围决定。'],
+];
+const learningPrompts = [
   ['ask', '课程问答', '主对话的学习问答与资料检索规则。'],
   ['translate', '翻译', '划词翻译及翻译追问的语言、术语与格式规则。'],
   ['explain', '简短解释', '默认两句话内介绍概念、变量和公式的含义。'],
   ['explain_detail', '详细解释', '解释窗口的详细解释按钮使用：细致讲解、必要步骤和小例子。'],
+  ['summary', '当前页总结', '当前页或幻灯片的总结规则。'],
+];
+const generatorPrompts = [
   ['study_plan', '学习计划', '根据课程资料和考纲补充生成可检查的待办与引用。'],
   ['course_overview', '课程概况', '归纳课程领域和主要内容，为划词消歧提供背景；独立于当前页总结。'],
-  ['summary', '总结', '当前页或幻灯片的总结规则。'],
 ];
+export const pluginPrompts = [...learningPrompts, ...generatorPrompts];
+const groups = [['通用规则', systemPrompts], ['学习功能', learningPrompts], ['内容生成', generatorPrompts]];
 let editors = [], loading = false, saving = false;
 
 export async function refreshPromptSettings(discard = false) {
@@ -48,7 +55,7 @@ export async function refreshPromptSettings(discard = false) {
 export function installPromptSettings(section) {
   const group = node('section', 'prompt-settings'); group.id = 'prompt-settings';
   const heading = node('h2', '', '提示词管理');
-  const description = node('p', '', '修改各功能发送给 AI 的规则。保存到本地提示词文件，新请求立即生效，正在生成的回答使用原版本。学习功能与通用提示词组合；课程概况使用独立提示词，不进入课程聊天。');
+  const description = node('p', '', '修改会保存在本地，从下一次请求起生效。学习功能与通用规则组合使用，课程概况和学习计划使用独立提示词。');
   const refresh = node('button', 'quiet', '重新载入提示词'); refresh.type = 'button'; refresh.id = 'prompt-refresh';
   refresh.onclick = () => {
     if (editors.some(e => e.dirty) && !confirm('重新载入将放弃尚未保存的提示词修改。继续？')) return;
@@ -57,7 +64,17 @@ export function installPromptSettings(section) {
   const status = node('p', 'prompt-load-status', '正在加载提示词…'); status.id = 'prompt-load-status';
   status.setAttribute('role', 'status');
   group.append(heading, description, refresh, status);
-  editors = definitions.map(([id, title, help]) => {
+  editors = [];
+  for (const [category, definitions] of groups) {
+    const categorySection = node('section', 'prompt-category');
+    categorySection.append(node('h3', '', category));
+    group.append(categorySection);
+    for (const definition of definitions) editors.push(createEditor(categorySection, definition));
+  }
+  section.append(group);
+  refreshPromptSettings();
+
+  function createEditor(parent, [id, title, help]) {
     const form = node('form', 'prompt-editor');
     const label = node('label', 'prompt-label', title); label.htmlFor = 'prompt-' + id;
     const hint = node('p', 'prompt-help', help); hint.id = 'prompt-help-' + id;
@@ -99,9 +116,7 @@ export function installPromptSettings(section) {
     };
     editor.supplements = node('details', 'plugin-supplements');
     editor.supplements.hidden = true;
-    footer.append(state, save); form.append(label, hint, input, footer, editor.supplements); group.append(form);
+    footer.append(state, save); form.append(label, hint, input, footer, editor.supplements); parent.append(form);
     return editor;
-  });
-  section.append(group);
-  refreshPromptSettings();
+  }
 }

@@ -25,21 +25,21 @@ config/agents.yaml 支持选择模型、提示词、已注册流程、工具白�
 - 简短解释：选区、最多 1,200 字符邻文、课程概况及最近一轮；详细解释独立保留最近两轮，邻文最多 2,000 字符。两者只开放资料搜索、读页；只有详细解释可额外加载配置的教学 Skill。文件选区限当前文件，消息选区可查同课程。
 - 当前页总结：只发送页码、最多 3,000 字符的提取正文及覆盖情况。结果仍显示在对话区，不读写课程 Agent 记忆；正文截断时界面显示“根据本页已读取片段总结”。
 
-预算不足时先移除旧轮次、课程概况和邻文，再缩减资料正文；本次问题和选区不截断，无法容纳时明确报错。
+问答、划词、压缩和分批生成共用本地消息估算函数。概况和计划另留结构化输出余量。自动候选简介最多占输入预算的六分之一。长会话先压缩，仍超限时按轮精简旧历史、自动目录、课程概况、邻文和资料。当前问题、手动 Skill 和选区不截断，无法容纳时返回错误。
 
-数据库：library.db 保存业务记录、FTS5 索引和回复来源；agent-sessions.db 保存内部消息、摘要、状态及卸载文件；checkpoints.db 保存 LangGraph 运行中状态。失败、取消不提交半完成消息，重启将未完成运行标为中断。不同线程并发、同线程串行。
+主会话按课程和运行模式隔离。library.db 保存会话、资料版本、业务记录及成功回复的运行摘要，checkpoints.db 保存临时运行状态。v8 迁移先备份，旧文件夹会话按最近成功保存时间恢复，保留原始记录。切换资料版本或快照时清除旧工具结果、内部卸载文件及失效引用，历史内容只作对话背景。失败、取消不提交半完成消息，重启后未完成运行标记为中断。
 
 首次启动进行 v2 迁移，备份到 data/backups/agent-v2/library.db，并补建旧资料索引。重复启动不会重复备份，不修改原文件。备份整个项目数据前先停止服务。
 
 ## Skill、MCP 和插件
 
-示例 Skill 在 skills/course-concepts。Deep Agents 先发现描述，按需读取 SKILL.md 与 Markdown 参考资料；首版不执行 Skill 脚本。模型只拥有虚拟状态的只读文件工具，没有通用磁盘访问、shell、资料写入和自动委派。
+内置的知识点讲解、公式推导、习题分析分别位于 `skills/course-concepts`、`skills/formula-derivation`、`skills/problem-solving`。每个文件夹独立：SKILL.md 顶部用 name 和 description 定义名称与适用场景，metadata.display_name 可选（兼容旧版顶层 display_name），正文只用相对路径指向自己的参考文件。复制到其他兼容软件时保留文件夹结构。模型只拥有虚拟状态的只读文件工具，没有通用磁盘访问、脚本执行、资料写入和自动委派。
 
 ### 调用和管理
 
-在「扩展管理 → Skills」中切换调用模式。「自动＋手动」允许主对话按需发现，也可以使用 `\` 或工具面板指定；「仅手动」不出现在自动发现列表；「停用」对所有功能生效。原插件停用时，所属资源不可用。详细解释仍受原来的功能白名单限制。未手动选择时，主对话按现有 Deep Agents 机制自动加载。
+在「扩展管理 → Skills」中切换调用模式。「自动＋手动」允许主对话（含学习计划讲解）按需发现，也可以使用 `\` 或工具面板指定；「仅手动」不出现在自动发现列表；「停用」对所有功能生效。所属插件停用时，相关资源不可用。详细解释只可自动使用知识点讲解和公式推导，保持选区、篇幅和检索限制。
 
-选择多个 Skill 后，主指令按选择顺序进入本轮系统上下文，参考资料通过虚拟目录 `/skills/<id>/` 按需读取。本轮只开放所选的 Skill。权限、课程隔离和引用规则不变。上下文放不下时减少标签或缩短指令。重试沿用原选择；新请求使用已保存的新版本。
+SkillInvocationService 依据配置快照确定手动列表和其余自动候选。仅有可用方法时追加 `prompts/skill-routing.md`。SkillWorkspace 依次放入手动指令和候选目录（名称、简介与路径），不重复注入框架默认目录。Deep Agents 在原有模型循环中按需通过 read_file 读取候选 SKILL.md 或任一已授权方法的参考资料，目录为 `/skills/<id>/`。手动指令优先，辅助方法只补充相关步骤。候选缺失时按原任务继续；手动选择不可用或指令超出预算时明确报错。重试沿用原选择；新请求使用已保存的新版本。
 
 支持选择单个 UTF-8 的 SKILL.md、包含一份 Skill 的本地文件夹或 ZIP，也可输入公开 GitHub 仓库、目录或 SKILL.md 链接。GitHub 通过官方 API 固定到提交；多份 Skill 时先选择目录。仓库树过大、请求限流或离线时可改用本地导入。确认前核对完整指令、来源和忽略项。只保留 Markdown，依赖脚本的流程无法直接执行。最多 32 个 Markdown 文件、总计 1 MB、主指令最多 20,000 字符。名称冲突请更换标识符。预览票据有效期 15 分钟。
 
@@ -68,7 +68,7 @@ config/mcp.json 支持本地 stdio 和远程 HTTP。{python} 替换为项目解�
 
 MCP 必须指定工具白名单；白名单应只包含你确认只读的工具。程序无法证明任意第三方 MCP 服务没有副作用。密钥不会作为工具参数交给 MCP。修改连接后重载配置，新请求使用新设置。
 
-plugins/academic-helper/plugin.yaml 提供示例插件。enabled 控制其 Skill 和 MCP；profiles 可覆盖现有功能配置。版本采用 x.y.z；多个插件覆盖同一功能时，后者禁用并显示错误。无效插件不阻止其他插件。插件不自动下载依赖或执行任意代码。
+academic-helper 使用 v2 清单，仅引用三个内置 Skill 和 terminology，不拥有它们。示例插件和术语服务默认关闭。启用术语服务后，内存缓存工具描述 5 分钟。配置变化和手动测试会重新发现，调用时仍校验授权，每次调用独立建立和关闭连接。
 
 ## 开发扩展
 
@@ -77,7 +77,7 @@ plugins/academic-helper/plugin.yaml 提供示例插件。enabled 控制其 Skill
 - dp 实现模型、框架、检索、配置、存储和 MCP；api 仅处理请求及 SSE。
 - 新模型：在 RegisteredModelGateway.register 注册工厂，再把适配器名称交给 LocalProfileRegistry 校验。
 - 新流程：在 LearningRuntime.register 注册异步事件生成器，配置 workflow 选择该名称。直接流程和 Deep Agents 流程使用相同服务边界。
-- 新工具：通过 runtime.tools.register 注册工厂；工厂接收课程绑定的 RunContext。工具需要自行使用 context.tools.count 控制次数，并遵守课程隔离。新增工具名称加入配置校验集合，功能白名单决定是否启用。
+- 新工具通过 runtime.tools.register 注册工厂。工厂接收课程绑定的 RunContext。工具名称必须与注册名一致，在创建配置注册表前完成注册。运行中间件统一统计本地业务工具调用次数，工具自身负责遵守资料范围。
 - 替换检索：实现 Retriever 接口。当前使用 FTS5、trigram 和短词查询；没有 embedding 或向量数据库，跨语言匹配由 Agent 改写关键词改善。
 
 配置重载会验证模型、预算、流程、工具、插件和路径，状态接口不返回密钥。所有框架版本已锁定；升级后应运行工具白名单和真实工具循环测试。
@@ -85,7 +85,7 @@ plugins/academic-helper/plugin.yaml 提供示例插件。enabled 控制其 Skill
 ## 接口
 
 - POST /api/courses/{id}/agent/runs：字段为 action、question、可选 document_id/page_start/page_end/selected_text、session_id、persist、mode。主对话 persist=true，弹窗 persist=false。
-- SSE 返回 start、tool、delta、citations、done、error、cancelled。run ID 在 start 中返回；done 为最终、经过来源校验的完整答案，应替换前端增量文本。
+- SSE 返回 start、stage、tool、skill、delta、citations、done、error、cancelled。tool 事件标明 running、success 或 error。done 与助手消息可带 run_summary，其中只记录计数、步骤名、耗时及可用性，不记录调用参数和正文。run ID 在 start 中返回；done 为最终、经过来源校验的完整答案，应替换前端增量文本。
 - POST /api/courses/{id}/agent/runs/{run_id}/cancel：停止运行。
 - POST /api/courses/{id}/agent/runs/{run_id}/transfer：复制完成回复到主对话，不重新生成；重复调用不重复写入。
 - GET /api/agent/status：模式、模型是否配置、插件与 MCP 状态，不返回密钥。
@@ -104,7 +104,7 @@ plugins/academic-helper/plugin.yaml 提供示例插件。enabled 控制其 Skill
 
 ### 在设置页编辑系统提示词
 
-进入设置页的“提示词管理”栏目（`#/settings/prompts`），可查看通用规则、课程问答、翻译、简短解释、详细解释、总结、课程概况七份当前提示词。API Key、运行模式及连接测试位于“常规设置”栏目。切换栏目保留未保存的提示词草稿，刷新页面会重新读取已保存内容。直接编辑文本框并点击对应保存按钮，内容写入本地 prompts Markdown 文件并立即重载，新请求使用更新版本；进行中的生成保持原版本。提示词长期保存，重启后仍可读取。每份提示词最多 20,000 字符且不能为空。
+进入设置页的“提示词管理”栏目（`#/settings/prompts`），可按通用规则、学习功能、内容生成三组管理九份提示词。GET /api/agent/prompts 返回的 skill_routing 是独立系统模块；POST 到同一接口时传 prompt_id、content、expected_version。插件不能向 base 或 skill_routing 追加内容；修改调度提示词也不能改变调用权限。切换栏目保留未保存的草稿，刷新页面会重新读取已保存内容。保存后写入本地 Markdown 文件并立即重载，进行中的生成保持原版本。每份提示词最多 20,000 字符且不能为空。
 
 划词后进入“解释”，默认给出简短定义。点击回复下方“详细解释”，将使用独立的 explain_detail 配置与 prompts/explain-detail.md 重新生成细致讲解，可包含一个小例子和符号说明；不会把简短解释的两句限制带入该会话。之后的追问与重试沿用详细解释；切换弹窗标签会保留当前结果，新选区恢复默认简短解释。详细解释可转入主对话，文件选区检索仅限该文件；消息选区可按需检索同课程资料。演示模式只返回明确标记的词典内容，不生成假详细回答。
 

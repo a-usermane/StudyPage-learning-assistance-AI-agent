@@ -26,7 +26,7 @@ class PromptSettingsTests(unittest.IsolatedAsyncioTestCase):
     def test_all_prompts_roundtrip_version_and_inflight_snapshot(self):
         old=self.registry.snapshot()
         view=self.registry.prompt_settings()
-        self.assertEqual(set(view['prompts']),{'base','ask','translate','explain','explain_detail','summary','course_overview','study_plan'})
+        self.assertEqual(set(view['prompts']),{'base','skill_routing','ask','translate','explain','explain_detail','summary','course_overview','study_plan'})
         original={p.name:p.read_bytes() for p in (self.root/'prompts').glob('*.md')}
         body='翻译为中文，保留术语。\n<script>alert("test")</script>\n'
         result=self.registry.save_prompt('translate',body,view['version'])
@@ -38,7 +38,7 @@ class PromptSettingsTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(restarted.prompt_settings(),result)
         for name, contents in original.items():
             if name!='translate.md':self.assertEqual((self.root/'prompts'/name).read_bytes(),contents)
-        for prompt_id in ('base','ask','explain','explain_detail','summary','course_overview','study_plan'):
+        for prompt_id in ('base','skill_routing','ask','explain','explain_detail','summary','course_overview','study_plan'):
             result=self.registry.save_prompt(prompt_id,'测试规则：'+prompt_id,result['version'])
         self.assertEqual(LocalProfileRegistry(self.root).prompt_settings(),result)
         import yaml

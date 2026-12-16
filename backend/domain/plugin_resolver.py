@@ -130,6 +130,8 @@ def append_prompts(docs, prompts, profiles, models):
         size = len(prompts[action].encode()) + (
             0 if action in ("course_overview", "study_plan") else len(prompts["base"].encode())
         )
+        if profiles[action].get("skills"):
+            size += len(prompts["skill_routing"].encode())
         require(size + 512 < available, f"{action} 提示词超过上下文预算，请减少插件补充规则。")
     return supplements
 

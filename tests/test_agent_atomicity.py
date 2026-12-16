@@ -89,6 +89,24 @@ class AgentAtomicityTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.store.load(main).messages), 2)
         self.assertFalse(self.service.locks)
 
+    async def test_v8_keeps_latest_folder_conversation_and_original_rows(self):
+        main = f"course:{self.course}:chat:live"
+        with connection(self.path) as db:
+            for table, column in (("sessions", "evidence_version"), ("agent_messages", "run_summary"),
+                                  ("agent_results", "run_summary")):
+                db.execute(f"ALTER TABLE {table} DROP COLUMN {column}")
+            for index, suffix in enumerate(("folder:one", "offline:two")):
+                db.execute("INSERT INTO sessions VALUES (?,?,?,?,?,?,?)",
+                           (main + ":" + suffix, self.course, "ask", "[]", suffix, str(index), '{"old":{}}'))
+            db.execute("PRAGMA user_version=7")
+        initialize(self.data)
+        initialize(self.data)
+        self.assertEqual(self.store.load(main).summary, "offline:two")
+        self.assertEqual(self.store.load(main).artifacts, {})
+        self.assertTrue(self.store.load(main + ":folder:one").artifacts)
+        with connection(self.data / "backups/agent-v8/library.db") as db:
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 7)
+
     async def test_migration_failure_can_retry_and_preserves_internal_state(self):
         with connection(self.path) as db:
             db.execute("DROP TABLE sessions")

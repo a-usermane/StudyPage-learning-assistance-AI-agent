@@ -30,6 +30,8 @@ const base='http://127.0.0.1:8002';
    await fill('服务地址','https://example.com/mcp');
    await fill('工具白名单 · 每行一个','lookup');
    await click('提示词');
+   assert.equal(await dialog.getByText('Skill 调度提示词').count(),0);
+   assert.equal(await dialog.getByText('通用系统提示词').count(),0);
    await fill('课程问答','补充测试规则');
    await click('保存插件');
    await detail.waitFor();

@@ -25,8 +25,12 @@ def parse_skill(files, origin):
         raise StudyError("Skill 元数据不是有效的 YAML。") from None
     if not isinstance(meta, dict):
         raise StudyError("Skill 元数据格式无效。")
-    return create_skill(meta.get("name"), meta.get("display_name", ""), meta.get("description"),
-                        match[2], {k: v for k, v in files.items() if k != "SKILL.md"}, origin)
+    metadata = meta.get("metadata")
+    label = metadata.get("display_name") if isinstance(metadata, dict) else None
+    legacy = label is None and "display_name" in meta
+    return create_skill(meta.get("name"), meta["display_name"] if legacy else label or "", meta.get("description"),
+                        match[2], {k: v for k, v in files.items() if k != "SKILL.md"}, origin,
+                        legacy_header=legacy)
 
 
 def read_skill(folder, origin):
@@ -52,8 +56,15 @@ class LocalExtensions:
 
     def preferences(self):
         if self.index.exists():
-            return json.loads(self.index.read_text("utf-8"))
-        return {"skills": {}, "mcp": {}, "files": {}}
+            prefs = json.loads(self.index.read_text("utf-8"))
+            if not prefs.get("independent_skills"):
+                # Normalize legacy preferences on read; persist with the next atomic edit.
+                if prefs.get("plugin_enabled", {}).get("academic-helper") is False:
+                    for name in ("course-concepts", "formula-derivation", "problem-solving"):
+                        prefs["skills"].setdefault(name, "off")
+                prefs["independent_skills"] = True
+            return prefs
+        return {"skills": {}, "mcp": {}, "files": {}, "independent_skills": True}
 
     def folder(self, name, entry):
         if entry["bucket"] not in ("skills", "overrides") or not re.fullmatch("[a-f0-9]{64}", entry["version"]):

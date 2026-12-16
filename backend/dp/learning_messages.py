@@ -3,7 +3,7 @@ from dataclasses import replace
 import json
 
 from langchain_core.messages import HumanMessage, messages_from_dict, messages_to_dict
-from langchain_core.utils.function_calling import convert_to_openai_tool
+from .model_messages import model_cost
 
 from backend.domain.models import StudyError
 
@@ -132,15 +132,6 @@ def retain_history(messages, turns):
              and pair[0].additional_kwargs.get("lc_source") != SUMMARY_SOURCE]
     return [message for pair in pairs[-turns:]
             for message in (task_only(pair[0]), pair[-1])]
-
-
-def model_cost(messages, tools=()):
-    # No network tokenizer. Reserve more per non-ASCII character and count
-    # the complete tool schemas and message framing as part of the request.
-    wire = encode({"messages": messages_to_dict(messages),
-                   "tools": [convert_to_openai_tool(tool) for tool in tools]})
-    ascii_chars = sum(char.isascii() for char in wire)
-    return (ascii_chars + 2) // 3 + 2 * (len(wire) - ascii_chars) + 16 * len(messages)
 
 
 def trim_evidence(rows, max_chars):

@@ -1,7 +1,7 @@
 {
   "servers": {
     "terminology": {
-      "enabled": true,
+      "enabled": false,
       "transport": "stdio",
       "command": "{python}",
       "args": ["{root}/examples/terminology_mcp.py"],
