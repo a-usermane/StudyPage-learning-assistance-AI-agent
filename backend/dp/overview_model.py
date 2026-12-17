@@ -1,8 +1,8 @@
 """Bounded map/reduce summaries via the registered model gateway."""
 import hashlib
 import json
-from langchain_core.messages import SystemMessage, HumanMessage
 from backend.domain.models import StudyError
+from backend.dp.model_gateway import schema_rejected
 from backend.dp.model_messages import text_of, conservative_tokens
 
 class OverviewModelGenerator:
@@ -10,14 +10,18 @@ class OverviewModelGenerator:
         self.gateway,self.store=gateway,store
 
     async def generate(self,snapshot,course_id,name,supplement,pages,manifest,progress):
+        from langchain_core.messages import SystemMessage, HumanMessage
+
         profile=snapshot.profiles['course_overview']; config=snapshot.models[profile['model']]
-        model=self.gateway.create(config)
+        from .model_gateway import create_model
+        model=await create_model(self.gateway,config)
         prompt=snapshot.prompts['course_overview']
         # Count UTF-8 bytes conservatively, including all message serialization.
         limit=(config['context_budget']-config['output_tokens'])//2
         calls=0
+        structured = config.get('structured_output')=='json_schema'
         async def call(stage,rows):
-            nonlocal calls
+            nonlocal calls, structured
             payload={'stage':stage,'course_name':name,'supplement':supplement,'sources':rows}
             encoded=json.dumps(payload,ensure_ascii=False)
             key=hashlib.sha256((snapshot.version+manifest+encoded).encode()).hexdigest()
@@ -34,9 +38,15 @@ class OverviewModelGenerator:
                     raise StudyError('课程概况达到模型调用上限，未发布不完整结果。')
                 progress('正在归纳课程资料',calls)
                 try:
-                    if config.get('structured_output')=='json_schema':
+                    if structured:
                         schema={'title':'CourseOverview','type':'object','properties':{'course_name':{'type':'string'},'fields':{'type':'array','items':{'type':'string'}},'main_content':{'type':'string'}},'required':['course_name','fields','main_content'],'additionalProperties':False}
-                        parsed=await model.with_structured_output(schema,method='json_schema').ainvoke([system,user])
+                        try:
+                            parsed=await model.with_structured_output(schema,method='json_schema').ainvoke([system,user])
+                        except Exception as exc:
+                            if attempt or not schema_rejected(exc):
+                                raise
+                            structured=False
+                            continue
                     else:
                         response=await model.ainvoke([system,user])
                         parsed=json.loads(text_of(response))

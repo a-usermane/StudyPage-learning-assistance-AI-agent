@@ -1,4 +1,5 @@
 import {$, setTabSelection} from '../shared/dom.js';
+import {showModels} from './models.js';
 import {showExtensions} from './extensions.js';
 
 const compact = matchMedia('(max-width: 800px)');
@@ -51,5 +52,6 @@ export async function showSettings(name = 'general', id) {
   $('settings-title').textContent = items[selected].textContent;
   items.forEach((tab, i) => setTabSelection(tab, $(tab.getAttribute('aria-controls')), i === selected, direction));
   drawer(false);
+  if (name === 'models') return showModels();
   if (name !== 'general' && name !== 'prompts') await showExtensions(id);
 }

@@ -219,7 +219,7 @@ class StudyPlanTests(unittest.IsolatedAsyncioTestCase):
         initialize(self.root)
         initialize(self.root)
         with connection(path) as db:
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 8)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 9)
             self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])
         with connection(self.root / "backups/study-plan-v5/library.db") as backup:
             self.assertEqual(backup.execute("PRAGMA user_version").fetchone()[0], 4)

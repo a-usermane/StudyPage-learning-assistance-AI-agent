@@ -173,7 +173,7 @@ class PluginTests(unittest.TestCase):
         mcp = MCPConnections()
         mcp.registry = self.registry
         self.assertNotIn(name, self.snap().profiles["ask"]["tools"])
-        with patch("backend.dp.mcp_tools.MultiServerMCPClient") as client:
+        with patch("backend.dp.mcp_tools._load_adapter") as client:
             self.assertFalse(asyncio.run(mcp.tools(self.snap(), [name])))
             client.assert_not_called()
         review = self.permissions.review(name)

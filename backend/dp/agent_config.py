@@ -69,13 +69,16 @@ class LocalProfileRegistry:
         self.last_error = None
         return self.status()
 
-    def save_api_key(self, model_id, api_key):
+    def local_key(self, env_name):
+        return os.environ.get(env_name) or dotenv_values(self.path(".env.local")).get(env_name) or ""
+
+    def save_api_key(self, model_id, api_key, *, connection_env=None):
         """Validate before atomically updating only the selected local credential."""
         with self._lock:
             model = self.current.models.get(model_id)
-            if model is None:
+            if model is None and not connection_env:
                 raise StudyError("请选择有效的模型配置。")
-            env_name = model.get("api_key_env", "STUDY_API_KEY")
+            env_name = connection_env or model.get("api_key_env", "STUDY_API_KEY")
             if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", env_name):
                 raise StudyError("密钥环境变量名称无效，请检查模型配置。")
             if os.environ.get(env_name):

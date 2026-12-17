@@ -1,11 +1,15 @@
 """Stateless MCP sessions close their transports and subprocesses after each call."""
 import asyncio
 from time import monotonic
-from langchain_mcp_adapters.client import MultiServerMCPClient
-from langchain_mcp_adapters.tools import convert_mcp_tool_to_langchain_tool
 from backend.domain.skills import digest
 from backend.domain.models import StudyError
 from .plugin_security import verified, http_factory
+
+
+def _load_adapter():
+    from langchain_mcp_adapters.client import MultiServerMCPClient
+    from langchain_mcp_adapters.tools import convert_mcp_tool_to_langchain_tool
+    return MultiServerMCPClient, convert_mcp_tool_to_langchain_tool
 
 class MCPConnections:
     def __init__(self):
@@ -29,8 +33,8 @@ class MCPConnections:
             raise StudyError('MCP 权限或配置已变化，请重新发起请求。')
         return verified(current)
 
-    async def _discover(self, name, connection):
-        client = MultiServerMCPClient({name: connection})
+    async def _discover(self, name, connection, client_type):
+        client = client_type({name: connection})
         async with client.session(name) as session:
             cursor, tools = None, []
             while True:
@@ -58,19 +62,20 @@ class MCPConnections:
                     else:
                         connection.update(httpx_client_factory=http_factory(server))
                 key = digest(server)
+                client_type, convert_tool = await asyncio.to_thread(_load_adapter)
                 cached = self._catalogs.get(name)
                 hit = not refresh and cached and cached[0] == key and cached[1] > monotonic()
                 if hit:
                     discovered = cached[2]
                 else:
                     self.invalidate(name)
-                    discovered = await asyncio.wait_for(self._discover(name, connection), timeout=15)
+                    discovered = await asyncio.wait_for(self._discover(name, connection, client_type), timeout=15)
                 allowed = [tool for tool in discovered if tool.name in server.get("approved",server["tools"])]
                 if not allowed:
                     self.states[name] = {"state": "error", "tools": [], "detail": "服务未提供白名单中的任何工具。"}
                     self._versions[name] = digest(server)
                     continue
-                bound = [convert_mcp_tool_to_langchain_tool(
+                bound = [convert_tool(
                     None, tool, connection=connection, server_name=name, handle_tool_errors=False
                 ) for tool in allowed]
                 if not hit:

@@ -1,4 +1,5 @@
 .venv/
+/StudyPage.lnk
 .cache/
 data/
 __pycache__/

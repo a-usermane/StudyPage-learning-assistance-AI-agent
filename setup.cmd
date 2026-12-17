@@ -18,5 +18,10 @@ if errorlevel 1 (
   if not "%STUDY_NO_PAUSE%"=="1" pause
   exit /b 1
 )
-echo Ready. Run start.cmd to open the application.
+".venv\Scripts\python.exe" scripts\create_shortcut.py
+if errorlevel 1 (
+  echo Shortcut unavailable. Run start.cmd to open the application.
+) else (
+  echo Ready. Double-click StudyPage.lnk to open the application.
+)
 if not "%STUDY_NO_PAUSE%"=="1" pause

@@ -2,11 +2,11 @@
 import json
 from typing import Literal
 
-from langchain_core.messages import HumanMessage, SystemMessage
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from backend.domain.models import StudyError
 from backend.domain.study_plan import verify_plan
+from .model_gateway import schema_rejected
 from .model_messages import conservative_tokens, text_of
 
 
@@ -61,11 +61,13 @@ class StudyPlanModel:
         self.gateway = gateway
 
     async def generate(self, snapshot, name, supplement, pages, progress):
+        from langchain_core.messages import HumanMessage, SystemMessage
+
         profile = snapshot.profiles["study_plan"]
         config = snapshot.models[profile["model"]]
-        model = self.gateway.create(config)
-        structured = (model.with_structured_output(Proposal, method="json_schema")
-                      if config.get("structured_output") == "json_schema" else None)
+        from .model_gateway import create_model
+        model = await create_model(self.gateway,config)
+        structured = config.get("structured_output") == "json_schema"
         system = SystemMessage(content=snapshot.prompts["study_plan"])
         limit = config["context_budget"] - config["output_tokens"]
         # Leave room for provider request metadata and the JSON schema.
@@ -83,6 +85,7 @@ class StudyPlanModel:
             return conservative_tokens(messages(stage, rows, True)) + overhead <= limit
 
         async def call(stage, rows):
+            nonlocal structured
             if not fits(stage, rows):
                 raise StudyError("学习计划输入超过模型预算，请提高预算或缩短考纲补充。")
             allowed_ids = set()
@@ -98,7 +101,13 @@ class StudyPlanModel:
                 try:
                     request = messages(stage, rows, bool(attempt))
                     if structured:
-                        result = await structured.ainvoke(request)
+                        try:
+                            result = await model.with_structured_output(Proposal,method='json_schema').ainvoke(request)
+                        except Exception as exc:
+                            if attempt or not schema_rejected(exc):
+                                raise
+                            structured = False
+                            continue
                         output = (result if isinstance(result, Proposal) else Proposal.model_validate(result)).model_dump()
                     else:
                         response = await model.ainvoke(request)

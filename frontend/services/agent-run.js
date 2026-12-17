@@ -15,7 +15,7 @@ export class AgentRunController {
     const run = {
       owns: () => this.current === run,
       accepts: () => run.owns() && !controller.signal.aborted,
-      abort: () => controller.abort()
+      abort: reason => controller.abort(reason)
     };
     this.current = run;
     run.result = Promise.resolve().then(() => {
@@ -39,9 +39,9 @@ export class AgentRunController {
     return true;
   }
   stop() { this.current?.abort(); }
-  reset() {
+  reset(reason) {
     const run = this.current;
     this.current = null;
-    run?.abort();
+    run?.abort(reason);
   }
 }

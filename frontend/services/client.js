@@ -24,8 +24,9 @@ export function parseSSE(frame) {
   return payload ? {type, data: JSON.parse(payload)} : null;
 }
 
-export async function runAgent(courseId, payload, {signal, onEvent = () => {}} = {}) {
-  const response = await fetch(coursePath(courseId, 'agent/runs'), {
+export async function runAgent(courseId, payload, {signal, onEvent = () => {}, after=0, reconnect=true} = {}) {
+  const resume = payload.resume_run_id;
+  const response = resume ? await fetch('/api/agent/runs/'+encodeURIComponent(resume)+'/events?course_id='+encodeURIComponent(courseId)+'&after='+after,{signal}) : await fetch(coursePath(courseId, 'agent/runs'), {
     method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload), signal
   });
   if (!response.ok) {
@@ -33,9 +34,9 @@ export async function runAgent(courseId, payload, {signal, onEvent = () => {}} =
     throw new Error(typeof data.detail === 'string' ? data.detail : '学习请求失败，请检查配置或输入。');
   }
   const reader = response.body.getReader(), decoder = new TextDecoder();
-  let buffer = '', result = null, runId = null;
+  let buffer = '', result = null, runId = resume || null, terminal=false;
   const cancel = () => {
-    if (runId) post(coursePath(courseId, 'agent/runs/' + runId + '/cancel'), {}).catch(() => {});
+    if (runId && signal?.reason !== 'detach') post(coursePath(courseId, 'agent/runs/' + runId + '/cancel'), {}).catch(() => {});
   };
   signal?.addEventListener('abort', cancel, {once: true});
   try {
@@ -47,18 +48,26 @@ export async function runAgent(courseId, payload, {signal, onEvent = () => {}} =
         const event = parseSSE(buffer.slice(0, index)); buffer = buffer.slice(index + 2);
         if (!event) continue;
         if (event.type === 'start') runId = event.data.run_id;
+        if (event.data.seq) after=event.data.seq;
+        if (event.type==='error'||event.type==='cancelled') terminal=true;
         if (event.type === 'error') throw new Error(event.data.detail);
         if (event.type === 'cancelled') throw new DOMException('生成已停止', 'AbortError');
-        if (event.type === 'done') result = event.data;
+        if (event.type === 'done') { result = event.data; terminal=true; }
         onEvent(event);
       }
       if (done) break;
     }
     if (!result) throw new Error('连接中断，回复未完成，请重试。');
     return result;
+  } catch (error) {
+    if (result) return result;
+    if (payload.persist && runId && reconnect && !terminal && !signal?.aborted) {
+      return runAgent(courseId,{...payload,resume_run_id:runId},{signal,onEvent,after,reconnect:false});
+    }
+    throw error;
   } finally {
     signal?.removeEventListener('abort', cancel);
-    if (!result) { cancel(); await reader.cancel().catch(() => {}); }
+    if (!result) { if (!payload.persist) cancel(); await reader.cancel().catch(() => {}); }
     reader.releaseLock();
   }
 }

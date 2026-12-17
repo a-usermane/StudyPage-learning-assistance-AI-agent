@@ -1,0 +1,51 @@
+// Run against tests/browser_server.py only. Never submit credentials or call diagnostics.
+const {chromium}=require('../.cache/ui-test/node_modules/playwright');
+const assert=require('node:assert/strict');
+(async()=>{
+ const browser=await chromium.launch({executablePath:'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',headless:true});
+ try {
+  const page=await browser.newPage({viewport:{width:1280,height:800}}), errors=[];
+  page.setDefaultTimeout(10000);
+  page.on('pageerror',e=>errors.push(e.message));
+  const base='http://127.0.0.1:8002';
+  const course=await (await page.request.post(base+'/api/courses',{data:{name:'Model UI '+Date.now()}})).json();
+  await page.request.post(base+'/api/courses/'+course.id+'/documents',{multipart:{file:{name:'test.txt',mimeType:'text/plain',buffer:Buffer.from('Gradient descent.')}}});
+  const url=base+'/#/courses/'+course.id;
+  let calls=0;
+  page.on('request',r=>{if(r.url().endsWith('/agent/runs')) calls++;});
+  await page.goto(url);
+  await page.waitForFunction(()=>document.querySelector('#budget-tip').textContent.includes('%'));
+  await page.click('#model-trigger');
+  await page.locator('#model-popup button').filter({hasText:/^高/}).click();
+  await page.waitForFunction(()=>document.querySelector('#effort-label').textContent.includes('高'));
+  await page.reload();
+  await page.waitForFunction(()=>document.querySelector('#effort-label').textContent.includes('高'));
+  await page.fill('#question','markdown-ui-test');
+  await page.click('#send');
+  await page.waitForFunction(()=>document.querySelector('#messages').innerText.includes('Markdown summary'));
+  await page.click('#home-button');
+  await page.waitForSelector('#home-page:visible');
+  await page.goto(url);
+  await page.waitForSelector('.message.assistant[data-message-id]');
+  assert.equal(calls,1);
+  assert.equal(await page.locator('.message.assistant').count(),1);
+  await page.click('#usage-button');
+  await page.waitForSelector('.usage-cards');
+  await page.locator('#usage-page select').first().selectOption('custom');
+  await page.waitForSelector('#usage-page input:visible');
+  await page.click('#settings-button');
+  await page.click('#settings-tab-models');
+  await page.waitForSelector('.connection-row');
+  await page.locator('.connection-row button').first().click();
+  await page.waitForSelector('.model-editor');
+  assert.equal(await page.locator('.model-editor input[type=password]').inputValue(),'');
+  await page.locator('.model-editor summary').click();
+  await page.setViewportSize({width:460,height:670});
+  assert(await page.locator('.model-editor').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  await page.keyboard.press('Escape');
+  await page.click('#settings-back');
+  await page.waitForSelector('.usage-cards');
+  assert.deepEqual(errors,[]);
+  console.log('PASS: model choice, ring, background reattachment, statistics, narrow editor');
+ } finally {await browser.close();}
+})().catch(err=>{console.error(err);process.exitCode=1;});

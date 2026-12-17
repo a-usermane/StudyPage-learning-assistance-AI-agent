@@ -7,7 +7,7 @@ import sys
 import time
 from contextlib import contextmanager
 
-from .server import DesktopServer
+from .splash import Splash
 
 
 @contextmanager
@@ -54,16 +54,24 @@ def run(root):
             logs / "desktop.log", maxBytes=2097152, backupCount=2, encoding="utf-8")])
         if sys.stderr is None:
             sys.stdout = sys.stderr = open(os.devnull, "w")
+        splash = Splash()
+        splash.start()
         try:
+            from .server import DesktopServer
             from .window import show
+            splash.update(22, "正在加载课程库")
             from backend.app import app
 
             server = DesktopServer(app)
             try:
+                splash.update(40, "正在启动本地服务")
                 server.start()
-                show(root, server, name)
+                splash.update(58, "正在创建窗口")
+                show(root, server, name, splash)
             finally:
                 server.stop()
         except Exception:
             logging.exception("Desktop startup failed")
             raise
+        finally:
+            splash.close()

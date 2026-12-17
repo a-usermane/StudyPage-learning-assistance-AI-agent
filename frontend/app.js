@@ -10,12 +10,13 @@ import {UploadDialog} from './components/uploads.js';
 import {installAgentSettings, refreshAgentStatus} from './services/agent-settings.js';
 import {refreshExtensions} from './services/extensions.js';
 import {installSettingsNavigation, showSettings, closeSettings} from './pages/settings.js';
+import {showUsage} from './pages/usage.js';
 import {installDesktop} from './components/desktop.js';
 
 const openCourse = id => { location.hash = '#/courses/' + encodeURIComponent(id); };
 let routeVersion = 0;
 const workspace = new Workspace(() => refreshCourses());
-installDesktop(workspace);
+const desktopReady = installDesktop(workspace);
 const uploads = new UploadDialog(async (course, documentId) => {
   if (location.hash === '#/courses/' + course.id) {
     await workspace.load(course.id, documentId);
@@ -50,17 +51,18 @@ async function refreshCourses() {
   shell.renderCourses(openCourse, state.course?.id);
   renderHomeCourses(openCourse);
 }
-let settingsOrigin = null;
+let settingsOrigin = null, usageOrigin = '#/';
+$('usage-button').onclick = () => { location.hash = location.hash==='#/usage' ? usageOrigin : '#/usage'; };
 async function route() {
   const ticket = ++routeVersion;
   const hash = (location.hash || '#/').replace(/^#\/extensions\//, '#/settings/');
   if (location.hash && location.hash !== hash) history.replaceState(null, '', hash);
-  const settings = hash.match(/^#\/settings(?:\/(prompts|skills|mcp|plugins))?(?:\/([a-z0-9-]+))?$/);
+  const settings = hash.match(/^#\/settings(?:\/(models|prompts|skills|mcp|plugins))?(?:\/([a-z0-9-]+))?$/);
   const match = hash.match(/^#\/courses\/([a-f0-9]{32})$/);
   try {
     if (settings && (!settings[2] || settings[1] === 'plugins')) {
       if (!settingsOrigin) {
-        settingsOrigin = state.course ? '#/courses/' + state.course.id : '#/';
+        settingsOrigin = !$('usage-page').hidden ? '#/usage' : state.course ? '#/courses/' + state.course.id : '#/';
         workspace.menu.reset();
         workspace.selection.clear();
         shell.showPage('settings');
@@ -71,12 +73,20 @@ async function route() {
     const resume = settingsOrigin === hash && match && state.course?.id === match[1];
     closeSettings();
     settingsOrigin = null;
-    if (match) {
+    if (hash==='#/usage') {
+      if (state.course) usageOrigin = '#/courses/'+state.course.id;
+      else if ($('settings-page').hidden) usageOrigin = '#/';
+      workspace.menu.reset();
+      workspace.selection.clear();
+      shell.showPage('usage');
+      await showUsage(usageOrigin);
+    } else if (match) {
       shell.showPage('course');
       const documentId = preferredDocument; preferredDocument = undefined;
       if (resume) {
         workspace.composerInput.resize();
         workspace.controls();
+        workspace.models.load(match[1]);
         document.dispatchEvent(new Event('layoutend'));
       } else await workspace.load(match[1], documentId);
       if (ticket !== routeVersion) return;
@@ -100,11 +110,12 @@ window.addEventListener('hashchange', route);
   try {
     installAgentSettings();
     installSettingsNavigation(() => { location.hash = settingsOrigin || '#/'; });
-    await refreshAgentStatus();
-    await refreshExtensions().catch(error => notify(error.message, true));
-    const health = await api('/api/health');
+    const [health] = await Promise.all([
+      api('/api/health'), refreshCourses(), refreshAgentStatus(),
+      refreshExtensions().catch(error => notify(error.message, true))
+    ]);
     state.uploadLimit = health.upload_limit;
-    await refreshCourses();
     await route();
   } catch (error) { notify('无法连接本地服务：' + error.message, true); }
+  finally { desktopReady(); }
 })();

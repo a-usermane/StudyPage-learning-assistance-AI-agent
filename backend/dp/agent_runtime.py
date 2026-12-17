@@ -45,7 +45,12 @@ class CourseHistoryCompaction(SummarizationMiddleware):
 
     async def _acreate_summary(self, messages_to_summarize):
         self.context.record.event("stage", name="compressing")
-        summary = await super()._acreate_summary(messages_to_summarize)
+        from .metering import purpose
+        token = purpose.set('compression')
+        try:
+            summary = await super()._acreate_summary(messages_to_summarize)
+        finally:
+            purpose.reset(token)
         self.context.record.compressed = True
         return summary
 
@@ -112,7 +117,9 @@ class RuntimeGuard(AgentMiddleware):
         self.course_tools.record_evidence(self.value.materials)
         self.effective_messages = fitted
         self.record.trimmed |= self.value != before
-        self.record.peak = max(self.record.peak, model_cost([*system, *fitted], tools))
+        size = model_cost([*system, *fitted], tools)
+        self.record.peak = max(self.record.peak, size)
+        self.record.event("budget",used=size,limit=self.limit,compressed=self.record.compressed)
         return await handler(request.override(messages=fitted, tools=tools, system_message=system[0] if system else None))
 
     async def awrap_tool_call(self, request, handler):
@@ -166,7 +173,10 @@ class LearningRuntime:
         model_config = context.snapshot.models[context.profile["model"]]
         handler = self.workflows[context.profile["workflow"]]
         try:
-            model = self.gateway.create(model_config)
+            action = 'selection_ask' if request.action=='ask' and not request.persist else request.action
+            from .model_gateway import create_model
+            model = await create_model(self.gateway,dict(model_config,_run_id=context.run_id,_course_id=request.course_id,
+                                             _action=action,_notify=context.record.event))
             async for event in handler(model, model_config, context):
                 yield event
         except (StudyError, TimeoutError):
@@ -193,6 +203,8 @@ class LearningRuntime:
         if policy.history_on_followup and not context.request.question.strip():
             return []
         history = prior_messages(context.session, policy.history_turns, preferences=policy.history_on_followup)
+        history = [AIMessage(content=text_of(m),tool_calls=m.tool_calls,id=m.id)
+                   if m.type=='ai' else m for m in history]
         if context.evidence_changed:
             history = [m for m in history if m.type != "tool" and not getattr(m, "tool_calls", None)]
             for i, msg in enumerate(history):
@@ -208,6 +220,10 @@ class LearningRuntime:
         turns = ACTIONS[context.request.action].context.history_turns
         if turns == 0:
             return SessionState()
+        # Persist only portable conversation data. Vendor thought blocks, signatures,
+        # response IDs and usage metadata are not valid history on another API.
+        messages = [AIMessage(content=text_of(m),tool_calls=m.tool_calls,id=m.id)
+                    if m.type=='ai' else m for m in messages]
         if turns is not None:
             return SessionState(messages_to_dict(retain_history(messages, turns)))
         sanitized = [task_only(message) if message.id == context.run_id else message for message in messages]

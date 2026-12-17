@@ -1,9 +1,10 @@
 """Built-in and custom tool factories share one registry and permission check."""
-from langchain_core.tools import tool
 from backend.domain.models import StudyError
 
 
 def list_factory(context):
+    from langchain_core.tools import tool
+
     @tool
     def list_documents() -> list[dict]:
         """List documents in the current course, including ids and page counts."""
@@ -12,6 +13,8 @@ def list_factory(context):
 
 
 def search_factory(context):
+    from langchain_core.tools import tool
+
     @tool
     def search_documents(query: str, document_id: str | None = None, scope: str = "current") -> list[dict]:
         """Search the current file first. Use scope='course' if more evidence is needed and allowed."""
@@ -20,6 +23,8 @@ def search_factory(context):
 
 
 def read_factory(context):
+    from langchain_core.tools import tool
+
     @tool
     def read_pages(document_id: str, start: int, end: int | None = None) -> list[dict]:
         """Read up to 3 pages from an authorized document. Returned chunk ids can be cited."""

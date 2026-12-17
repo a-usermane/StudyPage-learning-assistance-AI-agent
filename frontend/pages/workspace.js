@@ -1,3 +1,4 @@
+import {ModelChoice} from '../components/model-choice.js';
 import {progressLabel} from '../components/run-summary.js';
 import {$, node, notify, categories, locationLabel} from '../shared/dom.js';
 import {api, post, coursePath} from '../services/client.js';
@@ -26,6 +27,7 @@ export class Workspace {
     this.conversation = new Conversation(source => this.goSource(source));
     this.selection = new SelectionTools(this.conversation);
     this.chatRun = new AgentRunController();
+    this.models = new ModelChoice(this);
     this.composerInput = new AutoGrowInput($('question'), {min: 26});
     $('send').onclick = event => {
       if (!this.chatRun.busy) return;
@@ -53,7 +55,7 @@ export class Workspace {
     $('delete-document').onclick = () => this.deleteDocument();
   }
   async load(courseId, preferredDocument, offline = false) {
-    this.chatRun.reset();
+    this.chatRun.reset('detach');
     this.menu.reset();
     if (this.draftCourse && this.draftCourse !== courseId) this.composerInput.setValue('');
     this.draftCourse = courseId;
@@ -76,10 +78,21 @@ export class Workspace {
     this.renderFolderStatus();
     $('course-heading').textContent = course.name;
     this.fileOptions(); this.failures();
+    this.models.load(courseId);
+    const active = api('/api/agent/runs/active').catch(()=>[]);
     this.overview.load(courseId); this.studyPlan.load(courseId);
     const remembered = preferredDocument || preference('file-' + courseId, null);
     const chosen = documents.find(doc => doc.id === remembered) || documents[0];
     await Promise.all([this.conversation.load(courseId), chosen && (!folder || folder.online || state.offlineSnapshot) ? this.loadDocument(chosen.id) : this.emptyReader()]);
+    const run = (await active).find(r=>r.course_id===courseId && r.request?.persist);
+    if (ticket===this.version && run && !this.chatRun.busy) {
+      const r=run.request, skills=run.skills.filter(s=>s.source==='manual');
+      if (r.action==='ask' && !r.study_task_id) {
+        this.composerInput.setValue(r.question);
+        this.skills.selected=skills; this.skills.render();
+      }
+      this.send(r.action,r.question,r.source,r.study_task_id,skills,run.run_id);
+    }
   }
   renderFolderStatus() {
     const folder = state.folder;
@@ -148,7 +161,7 @@ export class Workspace {
       await reader.load(document, source || preference('position-' + id + (document.revision || ''), {page_start: 1}));
       if (ticket !== this.documentVersion || state.reader !== reader) return;
       reader.ready = true;
-      this.controls(); this.zoomLabel();
+      this.controls(); this.zoomLabel(); this.models.schedule();
     } catch (error) {
       if (ticket !== this.documentVersion || reader.destroyed) return;
       $('viewer').replaceChildren(node('p', 'empty-state', '打开失败：' + error.message));
@@ -217,10 +230,10 @@ export class Workspace {
     this.send('ask', '学习任务：' + task.title, null, task.id);
     return true;
   }
-  async send(action, question = '', selection = undefined, studyTaskId = null, selected = null) {
-    if (!state.course || (state.folder && !state.folder.online && !state.offlineSnapshot) || this.chatRun.busy) return;
-    if (!studyTaskId && state.document && !state.reader?.ready && (!state.folder || action !== 'ask')) return;
-    if (action === 'ask' && !question.trim()) return notify('请输入问题。', true);
+  async send(action, question = '', selection = undefined, studyTaskId = null, selected = null, resume = null) {
+    if (!state.course || (!resume && state.folder && !state.folder.online && !state.offlineSnapshot) || this.chatRun.busy) return;
+    if (!resume && !studyTaskId && state.document && !state.reader?.ready && (!state.folder || action !== 'ask')) return;
+    if (!resume && action === 'ask' && !question.trim()) return notify('请输入问题。', true);
     const courseId = state.course.id;
     const location = selection !== undefined ? selection : (state.document && state.reader?.ready ? {...state.reader.getVisibleLocation(), document_id: state.document.id, revision: state.document.revision, selected_text: ''} : null);
     const input = $('question').value;
@@ -244,9 +257,16 @@ export class Workspace {
       renderMarkdown(body, replyText);
       messages.scrollTop = messages.scrollHeight;
     };
-    const run = this.chatRun.start(courseId, location, {action, question, persist: true, mode: state.agentMode, offline_snapshot: state.offlineSnapshot,
+    const run = this.chatRun.start(courseId, location, {action, question, persist: true, resume_run_id: resume || undefined, mode: state.agentMode, offline_snapshot: state.offlineSnapshot,
       ...(chosen.length ? {skill_ids: chosen.map(s => s.id)} : {}),
       ...(studyTaskId ? {study_task_id: studyTaskId} : {})}, event => {
+      if (event.type==='budget') this.models.paint(event.data);
+      if (event.type==='snapshot') {
+        replyText=event.data.text;
+        progress.textContent=progressLabel({type:'stage',data:{name:event.data.stage}}) || '正在生成…';
+        for (const s of event.data.skills.filter(s=>s.source==='auto')) article.append(tags([s]));
+        paintReply();
+      }
       if (event.type === 'delta') {
         replyText += event.data.text;
         renderTimer ??= setTimeout(paintReply, 80);
@@ -284,7 +304,7 @@ export class Workspace {
     }
     finally {
       clearTimeout(renderTimer);
-      if (this.chatRun.finish(run)) this.controls();
+      if (this.chatRun.finish(run)) { this.controls(); this.models.schedule(); }
     }
   }
   async deleteDocument() {
@@ -305,7 +325,7 @@ export class Workspace {
   }
   async leave() {
     this.menu.reset(); this.menu.setAvailable(false); this.skills.reset();
-    this.chatRun.reset();
+    this.chatRun.reset('detach');
     const ticket = ++this.version; this.documentVersion++;
     this.selection.clear(); this.conversation.clear(); this.overview.clear(); this.studyPlan.clear();
     await this.releaseReader();

@@ -33,6 +33,7 @@ class LearningService:
         self.sources = SourceResolver(repository)
         self.active, self.locks = {}, {}
         self.closed = False
+        self.model_router = None
 
     @property
     def active_count(self):
@@ -56,7 +57,7 @@ class LearningService:
     def _main_thread(course_id, mode):
         return f"course:{course_id}:chat:{mode}"
 
-    def prepare(self, request, *, material_access=None, verify_materials=None):
+    def prepare(self, request, *, material_access=None, verify_materials=None, preview=False):
         if self.closed:
             raise StudyError("服务正在关闭。", 503)
         self.repository.course(request.course_id)
@@ -72,7 +73,7 @@ class LearningService:
             study_task, locations = self.study_plan.task_context(request.course_id, request.study_task_id)
             request = replace(request, question='请根据课程资料讲解当前学习任务。', document_id=None,
                               page_start=1, page_end=None, source=None, selected_text='', session_id=None)
-        if policy.needs_question and not request.question.strip():
+        if policy.needs_question and not preview and not request.question.strip():
             raise StudyError("请输入问题。")
         if policy.needs_selection and not request.selected_text.strip():
             raise StudyError("请先选择文字。")
@@ -96,6 +97,8 @@ class LearningService:
             raise StudyError("运行模式无效。")
         if study_task and mode != 'live':
             raise StudyError('开始讲解需要启用真实 AI；仍可手动标记学习进度。', 409)
+        if self.model_router and mode == 'live':
+            snapshot = self.model_router.route(snapshot,request)
         profile = policy.context.restrict_profile(snapshot.profiles[request.action])
         if request.session_id and not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", request.session_id):
             raise StudyError("会话 ID 无效。")
@@ -122,7 +125,7 @@ class LearningService:
             # Build the validated model view once per run; the persisted source is separate.
             if policy.context.page_chars:
                 model_input = prepare_model_input(request, source, tools, self.repository, self.course_context)
-            if not snapshot.models[profile["model"]].get("api_key"):
+            if not preview and not snapshot.models[profile["model"]].get("api_key"):
                 raise StudyError("未配置模型密钥，请在设置中保存 API Key，或选择演示模式。", 503)
             if model_input is None:
                 model_input = prepare_model_input(request, source, tools, self.repository, self.course_context)
@@ -147,6 +150,9 @@ class LearningService:
         SkillInvocationService.bind(context)
         if context.material_notice:
             context.prompt += '\n\n资料状态：' + context.material_notice + ' 不把不可用资料当作证据。'
+        if preview:
+            context.session = self.store.load(thread)
+            return context
         if study_task:
             self.study_plan.progress(request.course_id, request.study_task_id, 'current')
         self._mark(context, "queued")

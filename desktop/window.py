@@ -1,4 +1,5 @@
 import ctypes
+import time
 import webbrowser
 from urllib.parse import urlsplit
 
@@ -31,25 +32,28 @@ def enable_resizing(form, hwnd):
     user.SetWindowPos(hwnd, None, 0, 0, 0, 0, 0x0037)
 
 
-def show(root, server, instance):
+def show(root, server, instance, splash=None):
     prefs = root / "data/desktop/window.json"
     storage = root / "data/desktop/webview"
     storage.mkdir(parents=True, exist_ok=True)
     webview.settings["ALLOW_DOWNLOADS"] = True
-    window = webview.create_window("StudyPage", server.url, frameless=True,
+    window = webview.create_window("StudyPage", server.url, frameless=True, hidden=True,
         easy_drag=False, text_select=True, min_size=(560, 420), background_color="#eef5f6")
     bridge = Bridge(window, server)
+    startup_error = None
     window.expose(bridge.control)
     window.events.closing += bridge._closing
+    # PyWebView dispatches loaded handlers on a worker thread after navigation.
+    if server.app.state.warmup:
+        window.events.loaded += server.app.state.warmup
 
     def setup():
         from System.Drawing import Rectangle
-        from System.Windows.Forms import Screen, FormWindowState as State, FormStartPosition
+        from System.Windows.Forms import Screen, FormWindowState as State, FormStartPosition, Timer
         form = window.native
         user = ctypes.windll.user32
         hwnd = ctypes.c_void_p(form.Handle.ToInt64())
         enable_resizing(form, hwnd)
-        user.SetPropW(hwnd, instance, 1)
         screens = sorted(Screen.AllScreens, key=lambda screen: not screen.Primary)
         areas = [(a.X, a.Y, a.Width, a.Height) for a in (s.WorkingArea for s in screens)]
         x, y, w, h, maximized = placement(prefs, areas)
@@ -58,6 +62,34 @@ def show(root, server, instance):
         form.MaximizedBounds = Screen.FromControl(form).WorkingArea
         if maximized:
             form.WindowState = State.Maximized
+
+        if splash:
+            splash.update(72, "正在加载阅读界面")
+        deadline = time.monotonic() + 30
+        timer = Timer()
+        timer.Interval = 30
+
+        def reveal(sender, args):
+            nonlocal startup_error
+            if time.monotonic() < deadline:
+                if not bridge.ready.is_set():
+                    return
+                if splash and not splash.finished():
+                    splash.update(100, "准备就绪")
+                    return
+            timer.Stop()
+            timer.Dispose()
+            if not bridge.ready.is_set():
+                startup_error = "首页未能加载，请检查 WebView2 和桌面日志。"
+                bridge._accepted = True
+                form.Close()
+                return
+            user.SetPropW(hwnd, instance, 1)
+            form.Show()
+            form.Activate()
+
+        timer.Tick += reveal
+        timer.Start()
 
         def changed(sender, args):
             nonlocal maximized
@@ -92,6 +124,8 @@ def show(root, server, instance):
 
         def ready(sender, args):
             if args.IsSuccess:
+                if splash:
+                    splash.update(86, "正在加载首页")
                 core = sender.CoreWebView2
                 core.NewWindowRequested -= form.browser.on_new_window_request
                 core.NewWindowRequested += popup
@@ -106,3 +140,5 @@ def show(root, server, instance):
 
     window.events.before_show += setup
     webview.start(gui="edgechromium", private_mode=False, storage_path=str(storage))
+    if startup_error:
+        raise RuntimeError(startup_error)

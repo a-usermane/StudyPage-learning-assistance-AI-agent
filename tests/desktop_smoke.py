@@ -7,6 +7,7 @@ import traceback
 import webview
 from prompt_browser_server import application, fixture
 from desktop.server import DesktopServer
+from desktop.splash import Splash
 from desktop.window import show
 
 
@@ -14,6 +15,8 @@ def main():
     errors = []
     server = DesktopServer(application, port=0)
     server.start()
+    splash = Splash()
+    splash.start()
 
     def exercise():
         while not webview.windows:
@@ -21,7 +24,14 @@ def main():
         window = webview.windows[0]
         try:
             assert window.events.loaded.wait(15), "WebView2 did not load"
+            for _ in range(100):
+                if splash.finished() and window.native.Visible:
+                    break
+                time.sleep(.05)
+            else:
+                raise AssertionError("Startup panel did not hand off to the main window")
             js = window.evaluate_js
+            assert js("document.getElementById('home-course-list').childElementCount > 0")
             assert js("document.querySelectorAll('.window-controls button').length") == 3
             assert not js("window.studyDirty()")
             assert js("document.getElementById('question').value='draft';window.studyDirty()")
@@ -61,8 +71,9 @@ def main():
 
     try:
         threading.Thread(target=exercise, daemon=True).start()
-        show(fixture, server, 'StudyPageSmoke')
+        show(fixture, server, 'StudyPageSmoke', splash)
     finally:
+        splash.close()
         server.stop()
     assert not errors, errors
     assert (fixture / 'data/desktop/window.json').is_file()

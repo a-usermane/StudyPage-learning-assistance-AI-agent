@@ -1,5 +1,6 @@
 """Course-scoped jobs, publication and task reference assembly."""
 import asyncio
+from backend.service.run_manager import RunLease
 from backend.domain.plugins import changed_stamp, prompt_stamp
 from collections import defaultdict
 
@@ -59,6 +60,8 @@ class StudyPlanService:
         snapshot = self.registry.snapshot()
         profile = snapshot.profiles.get("study_plan")
         row = dict(run_id=new_id(), status="queued", detail="等待生成", created_at=now(), coverage={}, calls=0)
+        if getattr(self,'model_router',None):
+            snapshot = self.model_router.generator(snapshot,'study_plan',course_id,row['run_id'])
         if (mode or snapshot.mode) != "live":
             row.update(status="pending", detail="演示模式无法生成学习计划，请启用真实 AI 后重试。")
         elif not profile:
@@ -66,9 +69,13 @@ class StudyPlanService:
         elif not snapshot.models[profile["model"]].get("api_key"):
             row.update(status="pending", detail="请先在设置中配置模型密钥。")
         if row["status"] == "queued":
-            release = self.folders.lease(course_id) if self.folders else lambda: None
+            lease = RunLease(self.folders,course_id)
+            release = lambda: lease.release()
             try:
                 materials = self.materials.snapshot(course_id)
+                if self.folders:
+                    lease.validate = lambda: self.materials.verify_folder(self.folders,course_id,materials)
+                    snapshot.models[snapshot.profiles['study_plan']['model']]['_lease'] = lease
                 self.store.save_run(course_id, row)
                 task = asyncio.create_task(self._generate(course_id, course['name'], state, snapshot, row, materials))
             except BaseException:

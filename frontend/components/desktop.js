@@ -2,6 +2,7 @@ import {$, node} from '../shared/dom.js';
 import {hasPromptDraft} from '../services/prompt-settings.js';
 
 export function installDesktop(workspace) {
+  let pageReady = false;
   function connect() {
     const control = window.pywebview?.api?.control;
     if (!control || document.body.classList.contains('desktop')) return;
@@ -39,11 +40,16 @@ export function installDesktop(workspace) {
       document.body.append(grip);
     }
     window.studyDirty = () => Boolean(
-      $('question').value.trim() || $('agent-api-key').value || workspace.overview.dirty ||
+      $('question').value.trim() || workspace.overview.dirty ||
       hasPromptDraft() || workspace.studyPlan.supplement.value.trim() !== workspace.studyPlan.loadedSupplement ||
       [...document.querySelectorAll('dialog[open]')].some(dialog => dialog.hasPendingChanges?.())
     );
+    if (pageReady) control('ready');
   }
   window.addEventListener('pywebviewready', connect, {once:true});
   connect();
+  return () => {
+    pageReady = true;
+    if (document.body.classList.contains('desktop')) window.pywebview.api.control('ready');
+  };
 }

@@ -171,7 +171,7 @@ export class Shell {
   showPage(name) {
     this.endMenuPreview(true);
     const settings = name === 'settings';
-    for (const page of ['home', 'course', 'settings']) $(page + '-page').hidden = page !== name;
+    for (const page of ['home', 'course', 'settings','usage']) $(page + '-page').hidden = page !== name;
     document.body.classList.toggle('in-settings', settings);
     document.querySelector('.icon-sidebar').hidden = settings;
     $('course-menu-slot').hidden = settings;

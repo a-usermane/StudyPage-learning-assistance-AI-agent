@@ -58,7 +58,7 @@ class ExtensionTests(unittest.TestCase):
         with connection(self.root/'backups/skills-v7/library.db') as db:
             self.assertEqual(db.execute('PRAGMA user_version').fetchone()[0], 6)
         with connection(path) as db:
-            self.assertEqual(db.execute('PRAGMA user_version').fetchone()[0], 8)
+            self.assertEqual(db.execute('PRAGMA user_version').fetchone()[0], 9)
 
     def test_override_permissions_reload_and_restore(self):
         name = 'course-concepts'

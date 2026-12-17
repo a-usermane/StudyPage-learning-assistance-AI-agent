@@ -2,8 +2,6 @@
 import io
 from pathlib import Path
 import zipfile
-from pypdf import PdfReader
-from pptx import Presentation
 from backend.domain.models import ParsedDocument
 
 def decode_text(content):
@@ -24,6 +22,7 @@ def extract(path, extension):
         with path.open("rb") as stream:
             return extract(stream, extension)
     if extension == ".pdf":
+        from pypdf import PdfReader
         reader = PdfReader(path)
         if reader.is_encrypted:
             raise ValueError("首版不支持加密 PDF，请先导出未加密副本。")
@@ -31,6 +30,7 @@ def extract(path, extension):
             raise ValueError("首版最多支持 1000 页，请拆分 PDF。")
         result = [page.extract_text() or "" for page in reader.pages]
     elif extension == ".pptx":
+        from pptx import Presentation
         with zipfile.ZipFile(path) as archive:
             if len(archive.infolist()) > 10000 or sum(x.file_size for x in archive.infolist()) > 100 * 1024 * 1024:
                 raise ValueError("PPTX 解压后内容过大，请简化资料后重试。")

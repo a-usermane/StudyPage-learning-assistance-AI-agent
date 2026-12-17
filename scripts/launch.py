@@ -1,14 +1,8 @@
 import argparse
 import importlib.util
-import json
 import os
 from pathlib import Path
-import socket
 import sys
-import threading
-import time
-import urllib.request
-import webbrowser
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -26,9 +20,19 @@ def main():
             raise RuntimeError("PDF.js incomplete. Run setup.cmd first.")
     if not (args.browser or args.no_browser):
         os.chdir(ROOT)
+        temporary = ROOT / ".cache/tmp"
+        temporary.mkdir(parents=True, exist_ok=True)
+        os.environ.update(TEMP=str(temporary), TMP=str(temporary),
+                          PIP_CACHE_DIR=str(ROOT / ".cache/pip"), npm_config_cache=str(ROOT / ".cache/npm"))
         sys.path.insert(0, str(ROOT))
         from desktop.application import run
         return run(ROOT)
+    import json
+    import socket
+    import threading
+    import time
+    import urllib.request
+    import webbrowser
     with socket.socket() as probe:
         try:
             probe.bind(("127.0.0.1", 8000))

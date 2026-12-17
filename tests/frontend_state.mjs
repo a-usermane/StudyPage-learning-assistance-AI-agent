@@ -79,29 +79,68 @@ test('rapid drawer reversals finish in the latest state and restore focus', asyn
   assert.equal(elements.get('course-menu').hidden,true); assert.equal(elements.get('drawer-backdrop').hidden,true);
   assert.ok(events.includes('layoutend'));
 });
-test('late replies cannot overwrite a changed tab or a new selection', async () => {
-  const originalFetch = globalThis.fetch;
+function selectionFixture(t) {
+  const originalDocument = globalThis.document;
+  t.after(() => { globalThis.document = originalDocument; });
   const pending = [];
-  globalThis.fetch = () => new Promise(resolve => pending.push(resolve));
   const toolbar = {};
   globalThis.document = {getElementById: () => toolbar};
   const tools = Object.create(SelectionTools.prototype);
   tools.view = {hide() {}}; tools.render = () => {};
-  tools.agentRun = new AgentRunController();
   tools.popup = new SelectionSession(source, 'course');
-  const first = tools.request();
-  await Promise.resolve();
+  const transport = (_, payload, options) => new Promise(resolve => pending.push({...options, payload, resolve}));
+  tools.runs = Object.fromEntries(Object.keys(tools.popup.tabs).map(key => [key, new AgentRunController(transport)]));
+  return {tools, pending};
+}
+
+test('switching tabs keeps live streams and caches background completions independently', async t => {
+  const {tools, pending} = selectionFixture(t);
+  tools.open('translate');
+  tools.open('explain');
   tools.open('ask');
-  pending.shift()({ok: true, json: async () => ({content: 'late translation'})});
-  await first;
-  assert.equal(tools.popup.action, 'ask'); assert.equal(tools.popup.tabs.translate.result, null);
+  await Promise.resolve();
+  const [translation, explanation] = pending;
+  translation.onEvent({type:'delta', data:{text:'梯度'}});
+  explanation.onEvent({type:'delta', data:{text:'一种'}});
+  assert.equal(tools.popup.current.status, 'idle');
+  tools.open('translate');
+  assert.equal(tools.popup.current.progress, '梯度');
+  explanation.resolve({content:'一种优化算法'});
+  await new Promise(setImmediate);
+  assert.equal(tools.popup.current.status, 'loading');
+  tools.open('explain');
+  assert.equal(tools.popup.current.result.content, '一种优化算法');
+  translation.resolve({content:'梯度下降'});
+  await new Promise(setImmediate);
+  tools.open('translate');
+  assert.equal(tools.popup.current.result.content, '梯度下降');
+  assert.deepEqual(pending.map(run => run.payload.action), ['translate','explain']);
+});
+
+test('stop is tab-local and reopening an identical selection starts fresh', async t => {
+  const {tools, pending} = selectionFixture(t);
+  tools.open('translate');
+  tools.open('explain');
+  await Promise.resolve();
+  tools.stop();
+  assert.equal(pending[0].signal.aborted, false);
+  assert.equal(pending[1].signal.aborted, true);
+  tools.open('translate');
+  tools.open('explain');
+  assert.equal(tools.popup.current.status, 'error');
+  tools.request();
+  await Promise.resolve();
+  tools.clear();
+  assert.ok(pending.every(run => run.signal.aborted));
+  tools.selection = {...source, course_id:'course'};
   tools.open('translate');
   await Promise.resolve();
-  tools.clear(); tools.popup = new SelectionSession({...source, selected_text: 'new'}, 'course');
-  pending.shift()({ok: true, json: async () => ({content: 'old selection'})});
-  await new Promise(resolve => setTimeout(resolve, 0));
-  assert.equal(tools.popup.current.result, null); assert.equal(tools.popup.source.selected_text, 'new');
-  globalThis.fetch = originalFetch;
+  assert.deepEqual(pending.map(run => run.payload.action), ['translate','explain','explain','translate']);
+  assert.notEqual(pending[0].payload.session_id, pending[3].payload.session_id);
+  pending[3].resolve({content:'新译文'});
+  for (const old of pending.slice(0,3)) old.resolve({content:'旧结果'});
+  await new Promise(setImmediate);
+  assert.equal(tools.popup.current.result.content, '新译文');
 });
 
 test('generic operation payload strips the currently open document and display metadata', async () => {

@@ -56,7 +56,7 @@ const path = require('node:path');
     await page.waitForSelector('.message.assistant .source-button');
     assert.equal(await page.locator('.run-details').count(),0);
     await page.click('#translation-toggle');
-    await page.evaluate(()=>{
+    const selectText = () => page.evaluate(()=>{
       const walker=document.createTreeWalker(document.querySelector('#viewer'),NodeFilter.SHOW_TEXT);
       let text; while(text=walker.nextNode()) if(text.textContent.includes('Gradient descent')) {
         const range=document.createRange(); const start=text.textContent.indexOf('Gradient descent');range.setStart(text,start);range.setEnd(text,start+'Gradient descent'.length);
@@ -64,8 +64,35 @@ const path = require('node:path');
         text.parentElement.dispatchEvent(new PointerEvent('pointerup',{bubbles:true})); break;
       }
     });
+    // Hold both responses while navigating between tabs; only the first visits start work.
+    const beforeSelection = runs.length;
+    let resume;
+    const waiting = new Promise(resolve => { resume = resolve; });
+    await page.route('**/agent/runs', async route => {
+      await waiting;
+      await route.continue();
+    }, {times:2});
+    await selectText();
     await page.waitForSelector('#selection-popup:not([hidden])');
-    await page.waitForFunction(()=>document.querySelector('#popup-answer').textContent.includes('测试模型回答'));
+    await page.click('#popup-tab-explain');
+    await page.click('#popup-tab-ask');
+    await page.click('#popup-tab-translate');
+    await page.click('#popup-tab-explain');
+    await page.click('#popup-tab-translate');
+    resume();
+    const waitForTab = () => page.waitForFunction(()=>!document.querySelector('#selection-popup').hidden &&
+      !document.querySelector('#popup-submit').disabled &&
+      document.querySelector('#popup-answer').textContent.includes('测试模型回答'));
+    await waitForTab();
+    await page.click('#popup-tab-explain');
+    await waitForTab();
+    assert.deepEqual(runs.slice(beforeSelection).map(run=>run.action),['translate','explain']);
+    await page.click('#popup-close');
+    await selectText();
+    await waitForTab();
+    assert.equal(runs.length,beforeSelection+3);
+    assert.equal(runs.at(-1).action,'translate');
+    assert.notEqual(runs.at(-1).session_id,runs[beforeSelection].session_id);
     await page.click('#popup-input-entry');
     await page.fill('#popup-question','保留英文术语');
     await page.click('#popup-submit');

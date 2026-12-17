@@ -8,10 +8,14 @@ class Bridge:
     def __init__(self, window, server):
         self._window = window
         self._server = server
+        self.ready = threading.Event()
         self._checking = False
         self._accepted = False
 
     def control(self, action):
+        if action == "ready":
+            self.ready.set()
+            return
         from System import Action
         form = self._window.native
         def apply():

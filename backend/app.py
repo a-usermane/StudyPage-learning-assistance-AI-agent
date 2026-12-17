@@ -34,7 +34,7 @@ def create_app(data_dir=None, service=None, settings=None, learning=None, config
         else:
             application.state.library = service
         from backend.dp.agent_config import LocalProfileRegistry
-        from backend.dp.agent_runtime import LearningRuntime
+        from backend.dp.deferred_runtime import DeferredLearningRuntime
         from backend.dp.agent_storage import SQLiteAgentStore
         from backend.dp.mcp_tools import MCPConnections
         from backend.dp.model_diagnostics import LangChainDiagnostics
@@ -51,10 +51,8 @@ def create_app(data_dir=None, service=None, settings=None, learning=None, config
 
         gateway = model_gateway if model_gateway is not None else RegisteredModelGateway()
         mcp = MCPConnections()
-        runtime = LearningRuntime(gateway, mcp, settings.data_dir / "db/checkpoints.db") if learning is None else None
         registry = profile_registry if profile_registry is not None else LocalProfileRegistry(
-            config_root or ROOT, workflows=runtime.workflows if runtime else None,
-            tools=runtime.tools.factories if runtime else None, adapters=gateway.adapters, extension_dir=settings.data_dir / "extensions",
+            config_root or ROOT, adapters=gateway.adapters, extension_dir=settings.data_dir / "extensions",
         )
         from backend.dp.skill_imports import GitHubReader, local_import
         from backend.service.skills import SkillManagementService, MCPManagementService
@@ -80,6 +78,21 @@ def create_app(data_dir=None, service=None, settings=None, learning=None, config
             folders = FolderService(FolderStore(database), folder_access or WindowsFolderAccess((settings.data_dir, settings.cache_dir)),
                                     library.parser, settings.upload_limit)
         application.state.folders = folders
+        from backend.service.run_manager import RunManager
+        from backend.service.model_router import ModelRouter
+        from backend.service.usage import measure
+        from backend.dp.model_storage import ModelStore
+        from backend.dp.model_gateway import discover
+        manager = application.state.runs = RunManager()
+        from backend.dp.model_messages import preview_budget
+        application.state.budget = preview_budget
+        application.state.models = None
+        if getattr(getattr(library,'repository',None),'path',None):
+            ledger = ModelStore(library.repository.path)
+            application.state.models = ModelRouter(ledger,registry,manager)
+            application.state.discover_models = discover
+            if isinstance(gateway, RegisteredModelGateway):
+                gateway.attach(manager,ledger,measure)
         if overview is None:
             overview_store = LocalOverviewStore(settings.data_dir, settings.cache_dir)
             overview_service = CourseOverviewService(library.repository, registry, overview_store,
@@ -96,7 +109,11 @@ def create_app(data_dir=None, service=None, settings=None, learning=None, config
             plan_service = StudyPlanService(repository, plan_store, registry, StudyPlanModel(gateway), folders=folders)
         application.state.study_plan = plan_service
 
+        application.state.warmup = None
         if learning is None:
+            runtime = DeferredLearningRuntime(gateway, mcp, settings.data_dir / "db/checkpoints.db")
+            if any(model.get("api_key") for model in registry.snapshot().models.values()):
+                application.state.warmup = runtime.warmup
             repository = library.repository
             retriever = SQLiteRetriever(repository)
             retriever.rebuild()
@@ -107,6 +124,9 @@ def create_app(data_dir=None, service=None, settings=None, learning=None, config
         else:
             learning_service = learning
         application.state.learning = learning_service
+        for target in (learning_service, overview_service, plan_service):
+            if isinstance(target,(LearningService,CourseOverviewService,StudyPlanService)):
+                target.model_router = application.state.models
         application.state.agent_settings = AgentSettingsService(
             registry, LangChainDiagnostics(gateway), lambda: dict(mcp.states), lambda: learning_service.active_count,
         )
@@ -149,6 +169,8 @@ def create_app(data_dir=None, service=None, settings=None, learning=None, config
     application.include_router(folder_router)
     from backend.api.agent_routes import router as agent_router
     application.include_router(agent_router)
+    from backend.api.model_routes import router as model_router
+    application.include_router(model_router)
     from backend.api.extensions import router as extension_router
     application.include_router(extension_router)
     from backend.api.plugins import router as plugin_router

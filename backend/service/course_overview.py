@@ -1,5 +1,6 @@
 """Course context lifecycle; generated content is weak disambiguation context."""
 import asyncio
+from backend.service.run_manager import RunLease
 from backend.domain.plugins import changed_stamp, prompt_stamp
 from backend.domain.models import StudyError,new_id,now
 from backend.domain.ports import LibraryRepository
@@ -56,6 +57,8 @@ class CourseOverviewService:
             return self.store.latest(course_id) or {'status':'complete','run_id':None}
         snapshot=self.registry.snapshot(); old=self.get(course_id)
         row=dict(run_id=new_id(),course_id=course_id,status='queued',detail='等待生成',created_at=now(),calls=0,coverage={})
+        if getattr(self,'model_router',None):
+            snapshot = self.model_router.generator(snapshot,'course_overview',course_id,row['run_id'])
         if (mode or snapshot.mode)!='live':
             row.update(status='pending',detail='演示模式：配置真实模型后可手动生成。')
         elif 'course_overview' not in snapshot.profiles:
@@ -63,9 +66,13 @@ class CourseOverviewService:
         elif not snapshot.models[snapshot.profiles['course_overview']['model']].get('api_key'):
             row.update(status='pending',detail='尚未配置模型密钥，请在设置中保存后重新生成。')
         else:
-            release = self.folders.lease(course_id) if self.folders else lambda: None
+            lease = RunLease(self.folders,course_id)
+            release = lambda: lease.release()
             try:
                 materials = self.materials.snapshot(course_id)
+                if self.folders:
+                    lease.validate = lambda: self.materials.verify_folder(self.folders,course_id,materials)
+                    snapshot.models[snapshot.profiles['course_overview']['model']]['_lease'] = lease
                 self.store.run(course_id,row['run_id'],row)
                 task=asyncio.create_task(self._generate(course_id,course,old,snapshot,row,materials))
             except BaseException:

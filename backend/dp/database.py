@@ -12,7 +12,7 @@ from backend.dp.indexing import index_document
 from backend.domain.text_operations import SourceText
 from backend.domain.models import StudyError, default_category, new_id, now
 
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
 SCHEMA = """
 CREATE TABLE courses (
  id TEXT PRIMARY KEY, name TEXT NOT NULL, status TEXT NOT NULL CHECK(status IN ('pending','ready')), created_at TEXT NOT NULL);
@@ -101,6 +101,8 @@ def initialize(data_dir):
     migrate_skill_history(target, data_dir, fresh)
     from backend.dp.agent_storage import migrate_run_history
     migrate_run_history(target, data_dir, fresh)
+    from backend.dp.model_storage import migrate_models
+    migrate_models(target, data_dir, fresh)
     with connection(target) as db:
         db.execute("PRAGMA journal_mode=WAL")
         db.execute("DELETE FROM courses WHERE status='pending' AND NOT EXISTS (SELECT 1 FROM documents WHERE course_id=courses.id)")
